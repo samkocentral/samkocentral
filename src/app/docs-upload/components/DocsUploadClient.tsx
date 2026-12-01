@@ -24,7 +24,7 @@ import {
   ShieldAlert,
   ExternalLink,
 } from 'lucide-react';
-import { openDocumentInNewTab } from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { openDocumentInNewTab, AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/authContext';
 import { DOCUMENTS, type Document, type DocStatus } from '@/lib/mockData';
@@ -53,7 +53,7 @@ function loadRealDocuments(): Document[] {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
-    } catch (e) {}
+    } catch (e) { }
   }
   return DOCUMENTS;
 }
@@ -142,7 +142,7 @@ export default function DocsUploadClient() {
         window.dispatchEvent(
           new CustomEvent('samko:data-changed', { detail: { type: 'documents' } })
         );
-      } catch (e) {}
+      } catch (e) { }
     }
   };
 
@@ -157,6 +157,7 @@ export default function DocsUploadClient() {
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [previewDoc, setPreviewDoc] = useState<Document | null>(null);
+  const [previewFileIdx, setPreviewFileIdx] = useState(0);
   const [docToDelete, setDocToDelete] = useState<Document | null>(null);
   const [categoryToDelete, setCategoryToDelete] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -176,6 +177,7 @@ export default function DocsUploadClient() {
     fileName: '',
     fileSize: '',
     fileUrl: '',
+    documents: [] as AttachedDocument[],
   });
 
   // Dynamic Categories from deepPageCms & defaults
@@ -365,12 +367,15 @@ export default function DocsUploadClient() {
     const newDoc: any = {
       id: `doc-${Date.now()}`,
       name: uploadForm.name,
-      fileName: uploadForm.fileName || `${uploadForm.name.replace(/[^a-z0-9_-]/gi, '_')}.pdf`,
+      fileName:
+        uploadForm.documents[0]?.name ||
+        uploadForm.fileName ||
+        `${uploadForm.name.replace(/[^a-z0-9_-]/gi, '_')}.pdf`,
       site: uploadForm.property,
       category: uploadForm.category,
       department:
         uploadForm.category?.toLowerCase().includes('food') ||
-        uploadForm.category?.toLowerCase().includes('hygiene')
+          uploadForm.category?.toLowerCase().includes('hygiene')
           ? 'Kitchen'
           : 'Maintenance',
       version: uploadForm.version || 'v1.0',
@@ -379,8 +384,9 @@ export default function DocsUploadClient() {
       expiry: expDate,
       approvalStatus: 'pending',
       status,
-      size: uploadForm.fileSize || '1.8 MB',
-      fileUrl: uploadForm.fileUrl || '',
+      size: uploadForm.documents[0]?.size || uploadForm.fileSize || '1.8 MB',
+      fileUrl: uploadForm.documents[0]?.url || uploadForm.fileUrl || '',
+      documents: uploadForm.documents,
       notes: uploadForm.notes,
     };
 
@@ -396,6 +402,7 @@ export default function DocsUploadClient() {
       fileName: '',
       fileSize: '',
       fileUrl: '',
+      documents: [],
     });
 
     toast.success('Document Uploaded Successfully', {
@@ -410,7 +417,7 @@ export default function DocsUploadClient() {
       const set = raw ? new Set(JSON.parse(raw)) : new Set();
       set.add(id);
       localStorage.setItem('samko_deleted_doc_ids', JSON.stringify(Array.from(set)));
-    } catch {}
+    } catch { }
     const updated = documents.filter((d) => d.id !== id);
     saveDocuments(updated);
     if (previewDoc && previewDoc.id === id) {
@@ -419,7 +426,7 @@ export default function DocsUploadClient() {
     toast.success('Document Deleted', {
       description: 'Record permanently removed from repository.',
     });
-    api.documents.delete(id).catch(() => {});
+    api.documents.delete(id).catch(() => { });
   };
 
   if (user.roleLevel === 'L4') {
@@ -620,17 +627,15 @@ export default function DocsUploadClient() {
               <button
                 key={tab.id}
                 onClick={() => setFilterStatus(tab.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-primary text-black font-bold shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.04]'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${isActive
+                  ? 'bg-primary text-black font-bold shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.04]'
+                  }`}
               >
                 <span>{tab.label}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                    isActive ? 'bg-black/20 text-black' : 'bg-white/10 text-muted-foreground'
-                  }`}
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${isActive ? 'bg-black/20 text-black' : 'bg-white/10 text-muted-foreground'
+                    }`}
                   style={!isActive && tab.color ? { color: tab.color } : {}}
                 >
                   {tab.count}
@@ -932,36 +937,71 @@ export default function DocsUploadClient() {
               </div>
 
               {/* Document Live Viewer Surface */}
-              <div className="rounded-xl border border-border overflow-hidden bg-black/40 min-h-[360px] flex flex-col">
-                <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-surface3 text-xs flex-wrap gap-2">
-                  <span className="font-mono text-foreground font-semibold truncate max-w-xs sm:max-w-md">
-                    {previewDoc.fileName || `${previewDoc.name}.pdf`}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const blob = createRealDocumentBlob(previewDoc);
-                        openDocumentInNewTab(blob.url, previewDoc.name);
-                      }}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary text-black hover:bg-primary/90 transition-all cursor-pointer shadow-sm active:scale-95"
-                      title="Open full document in a new browser tab"
-                    >
-                      <ExternalLink size={12} />
-                      <span>Open in New Tab</span>
-                    </button>
-                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-primary/20 text-primary">
-                      Live PDF Document
-                    </span>
-                  </div>
-                </div>
+              {(() => {
+                const defaultBlob = createRealDocumentBlob(previewDoc);
+                const attachedFiles = getRecordDocuments({
+                  ...previewDoc,
+                  fileName: previewDoc.fileName || `${previewDoc.name}.pdf`,
+                  fileUrl: previewDoc.fileUrl || defaultBlob.url,
+                });
+                const safeIdx = previewFileIdx < attachedFiles.length ? previewFileIdx : 0;
+                const activeFile = attachedFiles[safeIdx] || {
+                  name: previewDoc.fileName || `${previewDoc.name}.pdf`,
+                  url: previewDoc.fileUrl || defaultBlob.url,
+                };
+                const targetUrl = activeFile.url || defaultBlob.url;
 
-                <iframe
-                  src={createRealDocumentBlob(previewDoc).url}
-                  title={previewDoc.name}
-                  className="w-full h-[380px] border-0"
-                />
-              </div>
+                return (
+                  <div className="rounded-xl border border-border overflow-hidden bg-black/40 min-h-[360px] flex flex-col">
+                    {attachedFiles.length > 1 && (
+                      <div className="flex items-center gap-1.5 px-4 py-2 border-b border-border bg-surface2 overflow-x-auto">
+                        <span className="text-[11px] font-semibold text-muted-foreground mr-1 flex-shrink-0">
+                          Files ({attachedFiles.length}):
+                        </span>
+                        {attachedFiles.map((f, idx) => (
+                          <button
+                            key={f.id || `${f.name}-${idx}`}
+                            type="button"
+                            onClick={() => setPreviewFileIdx(idx)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold truncate max-w-[180px] cursor-pointer transition-colors ${idx === safeIdx
+                              ? 'bg-primary text-black'
+                              : 'bg-surface border border-border text-foreground hover:border-primary/50'
+                              }`}
+                            title={f.name}
+                          >
+                            {f.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-surface3 text-xs flex-wrap gap-2">
+                      <span className="font-mono text-foreground font-semibold truncate max-w-xs sm:max-w-md">
+                        {activeFile.name}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openDocumentInNewTab(targetUrl, activeFile.name || previewDoc.name)}
+                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary text-black hover:bg-primary/90 transition-all cursor-pointer shadow-sm active:scale-95"
+                          title="Open document in full preview dialog"
+                        >
+                          <ExternalLink size={12} />
+                          <span>Open Full Preview</span>
+                        </button>
+                        <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-primary/20 text-primary">
+                          Live PDF Document
+                        </span>
+                      </div>
+                    </div>
+
+                    <iframe
+                      src={targetUrl}
+                      title={activeFile.name}
+                      className="w-full h-[380px] border-0"
+                    />
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Modal Footer with Actions */}
@@ -1082,50 +1122,27 @@ export default function DocsUploadClient() {
             </div>
 
             <form onSubmit={handleSaveUpload} className="p-6 space-y-4">
-              {/* Document File Dropzone with Live Instant Preview */}
+              {/* Multi-Document Upload */}
               <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1.5 uppercase tracking-wide">
-                  Select Document File *
-                </label>
-                <div
-                  className="border-2 border-dashed border-border rounded-xl p-5 text-center cursor-pointer hover:border-primary transition-colors"
-                  style={{ background: 'var(--surface2)' }}
-                  onClick={() => {
-                    const input = document.createElement('input');
-                    input.type = 'file';
-                    input.accept = '.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg';
-                    input.onchange = (e) => {
-                      const f = (e.target as HTMLInputElement).files?.[0];
-                      if (f) {
-                        const reader = new FileReader();
-                        reader.onload = (ev) => {
-                          setUploadForm({
-                            ...uploadForm,
-                            name:
-                              uploadForm.name || f.name.replace(/\.[^/.]+$/, '').replace(/_/g, ' '),
-                            fileName: f.name,
-                            fileSize: `${(f.size / (1024 * 1024)).toFixed(1)} MB`,
-                            fileUrl: ev.target?.result as string,
-                          });
-                        };
-                        reader.readAsDataURL(f);
-                      }
-                    };
-                    input.click();
-                  }}
-                >
-                  <CloudUpload size={26} className="mx-auto text-primary mb-1.5 opacity-80" />
-                  <p className="text-xs font-medium text-foreground">
-                    {uploadForm.fileName
-                      ? uploadForm.fileName
-                      : 'Click to select PDF or drag & drop file here'}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {uploadForm.fileSize
-                      ? `Size: ${uploadForm.fileSize}`
-                      : 'PDF, DOC, XLS, PNG, JPG (Max 25MB)'}
-                  </p>
-                </div>
+                <DocumentUploadField
+                  label="Select Document Files (Multiple Supported) *"
+                  documents={uploadForm.documents}
+                  documentName={uploadForm.fileName}
+                  documentUrl={uploadForm.fileUrl}
+                  documentSize={uploadForm.fileSize}
+                  onDocumentsChange={(docs) =>
+                    setUploadForm({
+                      ...uploadForm,
+                      documents: docs,
+                      name:
+                        uploadForm.name ||
+                        (docs[0]?.name ? docs[0].name.replace(/\.[^/.]+$/, '').replace(/_/g, ' ') : ''),
+                      fileName: docs[0]?.name || '',
+                      fileSize: docs[0]?.size || '',
+                      fileUrl: docs[0]?.url || '',
+                    })
+                  }
+                />
               </div>
 
               {/* Document Name */}

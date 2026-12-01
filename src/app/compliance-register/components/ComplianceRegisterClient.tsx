@@ -43,7 +43,7 @@ import TableCheckbox from '@/components/ui/TableCheckbox';
 import BulkActionBar from '@/components/ui/BulkActionBar';
 import ConfirmDeleteModal from '@/components/modals/ConfirmDeleteModal';
 import { getLivePropertyNames } from '@/hooks/useLiveProperties';
-import DocumentUploadField, { openDocumentInNewTab } from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { openDocumentInNewTab, openDocumentPreview, AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 
 type ComplianceStatus = 'compliant' | 'expiring-soon' | 'overdue' | 'pending';
@@ -89,6 +89,11 @@ interface ComplianceItem {
   section?: string;
   checkType?: string;
   portal?: string;
+  document?: string;
+  documentName?: string;
+  documentUrl?: string;
+  documentSize?: string;
+  documents?: AttachedDocument[];
 }
 
 const COMPLIANCE_CATEGORIES = [
@@ -145,10 +150,20 @@ const RISK_CONFIG: Record<RiskRating, { bg: string; color: string }> = {
   critical: { bg: 'rgba(244,63,94,0.12)', color: '#f43f5e' },
 };
 
-function daysUntil(dateStr: string): number {
+function daysUntil(dateStr?: string | null): number | null {
+  if (!dateStr) return null;
   const d = new Date(dateStr);
-  const now = new Date('2025-07-21');
+  if (isNaN(d.getTime())) return null;
+  const now = new Date();
   return Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+function formatComplianceDate(dateStr?: string | null): string {
+  if (!dateStr || dateStr === 'N/A') return '—';
+  const d = new Date(dateStr);
+  return isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function KPICard({
@@ -367,82 +382,52 @@ export default function ComplianceRegisterClient() {
 
   const DEFAULT_COMPLIANCE_COLUMNS = useMemo(
     () => [
-      { id: 'name', label: 'Compliance Item', originalLabel: 'Name', visible: true, order: 1 },
-      { id: 'category', label: 'Category', originalLabel: 'Category', visible: true, order: 2 },
-      { id: 'property', label: 'Property', originalLabel: 'Property', visible: true, order: 3 },
-      { id: 'checkType', label: 'Check Type', originalLabel: 'Check Type', visible: true, order: 3.5 },
-      { id: 'standard', label: 'Standard', originalLabel: 'Standard', visible: true, order: 4 },
-      { id: 'contractor', label: 'Contractor', originalLabel: 'Contractor', visible: true, order: 5 },
-      { id: 'frequency', label: 'Frequency', originalLabel: 'Frequency', visible: true, order: 6 },
-      {
-        id: 'lastInspection',
-        label: 'Last Inspection',
-        originalLabel: 'Last Inspection',
-        visible: true,
-        order: 7,
-      },
-      {
-        id: 'expiryDate',
-        label: 'Expiry Date',
-        originalLabel: 'Expiry Date',
-        visible: true,
-        order: 8,
-      },
-      {
-        id: 'certificateRef',
-        label: 'Certificate Ref',
-        originalLabel: 'Certificate Ref',
-        visible: true,
-        order: 9,
-      },
-      {
-        id: 'responsiblePerson',
-        label: 'Responsible',
-        originalLabel: 'Responsible',
-        visible: true,
-        order: 10,
-      },
-      { id: 'riskRating', label: 'Risk Rating', originalLabel: 'Risk', visible: true, order: 11 },
-      { id: 'status', label: 'Status', originalLabel: 'Status', visible: true, order: 12 },
-      { id: 'document', label: 'Document', originalLabel: 'Document', visible: true, order: 12.5 },
-      { id: 'actions', label: 'Actions', originalLabel: 'Actions', visible: true, order: 13 },
+      { id: 'name', label: 'Compliance Name', originalLabel: 'Compliance Name', visible: true, order: 1 },
+      { id: 'checkType', label: 'Type', originalLabel: 'Type', visible: true, order: 2 },
+      { id: 'category', label: 'Category', originalLabel: 'Category', visible: true, order: 3 },
+      { id: 'property', label: 'Property', originalLabel: 'Property', visible: true, order: 4 },
+      { id: 'department', label: 'Department', originalLabel: 'Department', visible: true, order: 5 },
+      { id: 'area', label: 'Area / Location', originalLabel: 'Area / Location', visible: true, order: 6 },
+      { id: 'standard', label: 'Regulatory Authority', originalLabel: 'Regulatory Authority', visible: true, order: 7 },
+      { id: 'certificateRef', label: 'Certificate Number', originalLabel: 'Certificate Number', visible: true, order: 8 },
+      { id: 'lastInspection', label: 'Issue Date', originalLabel: 'Issue Date', visible: true, order: 9 },
+      { id: 'expiryDate', label: 'Expiry Date', originalLabel: 'Expiry Date', visible: true, order: 10 },
+      { id: 'responsiblePerson', label: 'Responsible Person', originalLabel: 'Responsible Person', visible: true, order: 11 },
+      { id: 'riskRating', label: 'Risk Rating', originalLabel: 'Risk Rating', visible: true, order: 12 },
+      { id: 'status', label: 'Initial Status', originalLabel: 'Initial Status', visible: true, order: 13 },
+      { id: 'notes', label: 'Notes', originalLabel: 'Notes', visible: true, order: 14 },
+      { id: 'document', label: 'Document', originalLabel: 'Document', visible: true, order: 15 },
+      { id: 'contractor', label: 'Contractor', originalLabel: 'Contractor', visible: true, order: 16 },
+      { id: 'frequency', label: 'Frequency', originalLabel: 'Frequency', visible: true, order: 17 },
+      { id: 'actions', label: 'Actions', originalLabel: 'Actions', visible: true, order: 18 },
     ],
     []
   );
 
   const activeColumns = useMemo(() => {
+    const defaultMap = new Map(DEFAULT_COMPLIANCE_COLUMNS.map((dc) => [dc.id.toLowerCase(), dc]));
+    const excludedIds = new Set(['id', 'complianceid', 'daysleft']);
     let cols: any[] = [];
     if (cmsColumns && cmsColumns.length > 0) {
-      const existingIds = new Set(cmsColumns.map((c: any) => c.id.toLowerCase()));
-      const missingDefaults = DEFAULT_COMPLIANCE_COLUMNS.filter(
-        (dc) => !existingIds.has(dc.id.toLowerCase())
+      const cmsById = new Map(cmsColumns.map((c: any) => [c.id.toLowerCase(), c]));
+      const standardCols = DEFAULT_COMPLIANCE_COLUMNS.filter((dc) => {
+        const cmsMatch = cmsById.get(dc.id.toLowerCase());
+        return cmsMatch ? cmsMatch.visible !== false : true;
+      });
+      const customCols = cmsColumns.filter(
+        (c: any) =>
+          c.visible !== false &&
+          !defaultMap.has(c.id.toLowerCase()) &&
+          !excludedIds.has(c.id.toLowerCase())
       );
-      cols = [...cmsColumns, ...missingDefaults].filter(
-        (c) => c.visible !== false && c.id.toLowerCase() !== 'id'
-      );
+      cols = [...standardCols, ...customCols];
     } else {
       cols = DEFAULT_COMPLIANCE_COLUMNS.filter((c) => c.visible !== false);
     }
 
-    // Separate columns: all standard data columns first, then Document, then Actions as absolute last!
     const nonActions = cols
-      .filter(
-        (c) =>
-          c.id.toLowerCase() !== 'actions' &&
-          c.id.toLowerCase() !== 'document' &&
-          c.id.toLowerCase() !== 'attachment'
-      )
+      .filter((c) => c.id.toLowerCase() !== 'actions')
       .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-
-    const docCol = cols.find(
-      (c) => c.id.toLowerCase() === 'document' || c.id.toLowerCase() === 'attachment'
-    ) || {
-      id: 'document',
-      label: 'Document',
-      originalLabel: 'Document',
-      visible: true,
-      order: 9998,
-    };
 
     const actionsCol = cols.find((c) => c.id.toLowerCase() === 'actions') || {
       id: 'actions',
@@ -452,13 +437,13 @@ export default function ComplianceRegisterClient() {
       order: 9999,
     };
 
-    return [...nonActions, docCol, actionsCol];
+    return [...nonActions, actionsCol];
   }, [cmsColumns, DEFAULT_COMPLIANCE_COLUMNS]);
 
   const [items, setItems] = useState<ComplianceItem[]>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const cached = sessionStorage.getItem('samko_cache_compliance_master_v3');
+        const cached = sessionStorage.getItem('samko_cache_compliance_master_v4');
         if (cached) {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed) && parsed.length >= 200) {
@@ -581,6 +566,15 @@ export default function ComplianceRegisterClient() {
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedItem, setSelectedItem] = useState<ComplianceItem | null>(null);
+  const [viewingDocument, setViewingDocument] = useState<{
+    name: string;
+    url?: string;
+    documents?: AttachedDocument[];
+    complianceId?: string;
+    itemName?: string;
+    hotel?: string;
+    notes?: string;
+  } | null>(null);
 
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingItem, setEditingItem] = useState<ComplianceItem | null>(null);
@@ -610,6 +604,7 @@ export default function ComplianceRegisterClient() {
     documentName: '',
     documentUrl: '',
     documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
   const fetchCompliance = useCallback(async () => {
@@ -626,29 +621,7 @@ export default function ComplianceRegisterClient() {
         compRes.value.data &&
         compRes.value.data.length > 0
       ) {
-        let cleanData = compRes.value.data.map((c: any) => {
-          const isPropco =
-            c.id === 'comp-cp-28' ||
-            c.id === 'comp-cp-29' ||
-            c.id === 'comp-cp-30' ||
-            c.id === 'comp-cp-31' ||
-            c.id === 'comp-cp-32' ||
-            c.id === 'comp-cp-33' ||
-            c.id === 'comp-cp-34' ||
-            c.id === 'comp-cp-35' ||
-            c.id === 'comp-cp-36' ||
-            ['COMP-CP-028', 'COMP-CP-029', 'COMP-CP-030', 'COMP-CP-031', 'COMP-CP-032', 'COMP-CP-033', 'COMP-CP-034', 'COMP-CP-035', 'COMP-CP-036'].includes(c.complianceId) ||
-            (c.complianceType || c.section || c.portal || '').toLowerCase() === 'propco';
-          if (isPropco) {
-            return {
-              ...c,
-              complianceType: 'PropCo',
-              section: 'PropCo',
-              portal: 'propco',
-            };
-          }
-          return c;
-        });
+        let cleanData = compRes.value.data.map((c: any) => c);
 
         // Always guarantee that PropCo items are fully restored and present
         const propcoMocks = MOCK_COMPLIANCE.filter(
@@ -668,7 +641,7 @@ export default function ComplianceRegisterClient() {
 
         setItems(cleanData);
         try {
-          sessionStorage.setItem('samko_cache_compliance_master_v3', JSON.stringify(cleanData));
+          sessionStorage.setItem('samko_cache_compliance_master_v4', JSON.stringify(cleanData));
         } catch { }
       }
       if (
@@ -689,8 +662,11 @@ export default function ComplianceRegisterClient() {
   useEffect(() => {
     // Cache validation check passed
     fetchCompliance();
-    const handleDataChanged = () => {
-      fetchCompliance();
+    const handleDataChanged = (e: any) => {
+      if (e?.detail?.localUpdated) return;
+      if (!e?.detail?.type || ['compliance', 'properties'].includes(e.detail.type)) {
+        fetchCompliance();
+      }
     };
     window.addEventListener('samko:data-changed', handleDataChanged);
     return () => window.removeEventListener('samko:data-changed', handleDataChanged);
@@ -736,6 +712,15 @@ export default function ComplianceRegisterClient() {
       const res = await api.compliance.create(payload);
       const created = res.data || { ...payload, id: `comp-${Date.now()}` };
       setItems((prev) => [created, ...prev]);
+      setAddForm((prev) => ({
+        ...prev,
+        name: '',
+        notes: '',
+        documentName: '',
+        documentUrl: '',
+        documentSize: '',
+        documents: [],
+      }));
       setShowAddModal(false);
       toast.success('Compliance item created', {
         description: `${created.name} (${created.complianceId}) added successfully`,
@@ -770,7 +755,9 @@ export default function ComplianceRegisterClient() {
       toast.success('Compliance updated', { description: `${updated.name} updated successfully` });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
-          new CustomEvent('samko:data-changed', { detail: { type: 'compliance', id: updated.id } })
+          new CustomEvent('samko:data-changed', {
+            detail: { type: 'compliance', id: updated.id, localUpdated: true },
+          })
         );
       }
       await api.compliance.update(updated.id, updated);
@@ -824,7 +811,7 @@ export default function ComplianceRegisterClient() {
   const totalItems = accessibleItems.length;
   const expiringIn30 = accessibleItems.filter((c) => {
     const d = daysUntil(c.expiryDate);
-    return d >= 0 && d <= 30;
+    return d !== null && d >= 0 && d <= 30;
   }).length;
   const overdue = accessibleItems.filter((c) => c.status === 'overdue').length;
   const compliant = accessibleItems.filter((c) => c.status === 'compliant').length;
@@ -844,6 +831,9 @@ export default function ComplianceRegisterClient() {
       (c.responsiblePerson || '').toLowerCase().includes(search.toLowerCase()) ||
       (c.assignee || '').toLowerCase().includes(search.toLowerCase()) ||
       (c.contractor || '').toLowerCase().includes(search.toLowerCase()) ||
+      (c.department || '').toLowerCase().includes(search.toLowerCase()) ||
+      ((c as any).area || '').toLowerCase().includes(search.toLowerCase()) ||
+      (c.notes || '').toLowerCase().includes(search.toLowerCase()) ||
       (c.standard || '').toLowerCase().includes(search.toLowerCase()) ||
       (c.complianceId || '').toLowerCase().includes(search.toLowerCase());
     const matchStatus =
@@ -911,7 +901,9 @@ export default function ComplianceRegisterClient() {
       : activeTab === 'statutory'
         ? filtered.filter((c) => (c.type || '').toLowerCase() === 'statutory')
         : activeTab === 'expiry'
-          ? [...filtered].sort((a, b) => daysUntil(a.expiryDate) - daysUntil(b.expiryDate))
+          ? [...filtered].sort(
+              (a, b) => (daysUntil(a.expiryDate) ?? 99999) - (daysUntil(b.expiryDate) ?? 99999)
+            )
           : filtered;
 
   const {
@@ -1406,7 +1398,14 @@ export default function ComplianceRegisterClient() {
                           );
                         }
                         if (colKey === 'checktype' || colKey === 'type') {
-                          const val = (item as any).checkType || item.type || 'Statutory';
+                          const val = (item as any).checkType || item.type || '';
+                          if (!val) {
+                            return (
+                              <td key={col.id} className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
+                                —
+                              </td>
+                            );
+                          }
                           const isStat = String(val).toLowerCase().includes('statutory') && !String(val).toLowerCase().includes('non');
                           return (
                             <td key={col.id} className="px-4 py-3 whitespace-nowrap">
@@ -1436,6 +1435,14 @@ export default function ComplianceRegisterClient() {
                           return (
                             <td key={col.id} className="px-4 py-3 text-sm text-muted-foreground">
                               {(item.department && item.department.trim()) ? item.department : '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'area' || colKey === 'location' || colKey === 'area / location') {
+                          const areaVal = (item as any).area || (item as any).location || '—';
+                          return (
+                            <td key={col.id} className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
+                              {areaVal}
                             </td>
                           );
                         }
@@ -1472,15 +1479,19 @@ export default function ComplianceRegisterClient() {
                           );
                         }
                         if (colKey === 'frequency' || colKey === 'inspectionfrequency') {
-                          const freq = item.frequency || item.inspectionFrequency || 'Yearly';
+                          const freq = item.frequency || item.inspectionFrequency || '';
                           return (
                             <td key={col.id} className="px-4 py-3 text-xs whitespace-nowrap">
-                              <span
-                                className="inline-flex items-center px-2 py-0.5 rounded font-medium border border-border text-xs"
-                                style={{ background: 'var(--surface3)', color: 'var(--text2)' }}
-                              >
-                                {freq}
-                              </span>
+                              {freq ? (
+                                <span
+                                  className="inline-flex items-center px-2 py-0.5 rounded font-medium border border-border text-xs"
+                                  style={{ background: 'var(--surface3)', color: 'var(--text2)' }}
+                                >
+                                  {freq}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground text-xs">—</span>
+                              )}
                             </td>
                           );
                         }
@@ -1556,16 +1567,18 @@ export default function ComplianceRegisterClient() {
                               className="px-4 py-3 text-sm font-semibold whitespace-nowrap"
                               style={{
                                 color:
-                                  days < 0
-                                    ? '#f43f5e'
-                                    : days <= 30
-                                      ? '#f59e0b'
-                                      : days <= 90
-                                        ? '#f97316'
-                                        : '#3dd68c',
+                                  days === null
+                                    ? 'var(--text-muted, #94a3b8)'
+                                    : days < 0
+                                      ? '#f43f5e'
+                                      : days <= 30
+                                        ? '#f59e0b'
+                                        : days <= 90
+                                          ? '#f97316'
+                                          : '#3dd68c',
                               }}
                             >
-                              {days < 0 ? `${Math.abs(days)}d overdue` : `${days}d`}
+                              {days === null ? '—' : days < 0 ? `${Math.abs(days)}d overdue` : `${days}d`}
                             </td>
                           );
                         }
@@ -1632,7 +1645,22 @@ export default function ComplianceRegisterClient() {
                             </td>
                           );
                         }
+                        if (colKey === 'notes' || colKey === 'description') {
+                          const notesStr = item.notes || (item as any).description || '';
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-xs text-muted-foreground max-w-[280px] truncate"
+                              title={notesStr}
+                            >
+                              {notesStr || '—'}
+                            </td>
+                          );
+                        }
                         if (colKey === 'document' || colKey === 'attachment') {
+                          const itemDocs = getRecordDocuments(item);
+                          const docName = itemDocs[0]?.name || '';
+                          const docUrl = itemDocs[0]?.url || '';
                           return (
                             <td
                               key={col.id}
@@ -1640,8 +1668,20 @@ export default function ComplianceRegisterClient() {
                               onClick={(e) => e.stopPropagation()}
                             >
                               <DocumentTableCell
-                                documentName={(item as any).documentName || (item as any).document || (item as any).certificateUrl || (item as any).certificateName}
-                                documentUrl={(item as any).documentUrl || (item as any).certificateUrl}
+                                documentName={docName}
+                                documentUrl={docUrl}
+                                documents={itemDocs}
+                                onView={() =>
+                                  setViewingDocument({
+                                    name: docName || 'Compliance Document',
+                                    url: docUrl || undefined,
+                                    documents: itemDocs,
+                                    complianceId: item.complianceId,
+                                    itemName: item.name,
+                                    hotel: item.hotel,
+                                    notes: item.notes,
+                                  })
+                                }
                               />
                             </td>
                           );
@@ -1785,20 +1825,20 @@ export default function ComplianceRegisterClient() {
             </div>
             <div className="p-6 grid grid-cols-2 gap-4">
               {[
-                ['Category', selectedItem.category],
-                ['Type', selectedItem.type],
-                ['Property', selectedItem.hotel],
-                ['Department', selectedItem.department],
-                ['Area', selectedItem.area],
-                ['Regulatory Authority', selectedItem.regulatoryAuthority],
+                ['Category', selectedItem.category || '—'],
+                ['Type', selectedItem.type || '—'],
+                ['Property', selectedItem.hotel || '—'],
+                ['Department', selectedItem.department || '—'],
+                ['Area', selectedItem.area || '—'],
+                ['Regulatory Authority', selectedItem.regulatoryAuthority || '—'],
                 ['Certificate Number', selectedItem.certificateNumber || '—'],
-                ['Issue Date', new Date(selectedItem.issueDate).toLocaleDateString('en-GB')],
-                ['Expiry Date', new Date(selectedItem.expiryDate).toLocaleDateString('en-GB')],
-                ['Renewal Date', new Date(selectedItem.renewalDate).toLocaleDateString('en-GB')],
-                ['Inspection Frequency', selectedItem.inspectionFrequency],
-                ['Responsible Person', selectedItem.responsiblePerson],
+                ['Issue Date', formatComplianceDate(selectedItem.issueDate)],
+                ['Expiry Date', formatComplianceDate(selectedItem.expiryDate)],
+                ['Renewal Date', formatComplianceDate(selectedItem.renewalDate)],
+                ['Inspection Frequency', selectedItem.inspectionFrequency || '—'],
+                ['Responsible Person', selectedItem.responsiblePerson || '—'],
                 ['Contractor', selectedItem.contractor || '—'],
-                ['Risk Rating', selectedItem.riskRating],
+                ['Risk Rating', selectedItem.riskRating || '—'],
               ].map(([label, value]) => (
                 <div key={label} className="flex flex-col gap-0.5">
                   <span className="text-xs text-muted-foreground">{label}</span>
@@ -1808,57 +1848,60 @@ export default function ComplianceRegisterClient() {
             </div>
             {/* Attached Certificate / Document Section */}
             {(() => {
-              const docName =
-                (selectedItem as any).documentName ||
-                (selectedItem as any).document ||
-                (selectedItem as any).certificateName ||
-                `${selectedItem.name} Certificate.pdf`;
-              const docUrl =
-                (selectedItem as any).documentUrl ||
-                (selectedItem as any).certificateUrl ||
-                (selectedItem as any).fileUrl;
+              const itemDocs = getRecordDocuments(selectedItem);
 
               return (
                 <div className="px-6 pb-4">
                   <div className="text-xs text-muted-foreground mb-1.5 uppercase font-semibold">
-                    Attached Statutory Document / Certificate
+                    Attached Statutory Documents / Certificates ({itemDocs.length})
                   </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-surface2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-primary/10 text-primary border border-primary/20 flex-shrink-0">
-                        <FileText size={16} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-semibold text-xs text-foreground truncate" title={docName}>
-                          {docName}
-                        </div>
-                        <div className="text-[10px] text-muted-foreground font-mono">
-                          REF: {selectedItem.complianceId} · Official Compliance Record
-                        </div>
-                      </div>
+                  {itemDocs.length === 0 ? (
+                    <div className="p-3 rounded-xl border border-border bg-surface2 text-xs text-muted-foreground">
+                      —
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openDocumentInNewTab(docUrl, docName)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-black hover:bg-primary/90 transition-all cursor-pointer shadow-sm active:scale-95 flex-shrink-0 ml-2"
-                      title="Open real document in new tab"
-                    >
-                      <Eye size={12} />
-                      <span>View Real Document</span>
-                    </button>
-                  </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {itemDocs.map((doc, idx) => (
+                        <div
+                          key={doc.id || `${doc.name}-${idx}`}
+                          className="flex items-center justify-between p-3 rounded-xl border border-border bg-surface2"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-primary/10 text-primary border border-primary/20 flex-shrink-0">
+                              <FileText size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-xs text-foreground truncate" title={doc.name}>
+                                {doc.name}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground font-mono">
+                                REF: {selectedItem.complianceId}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openDocumentInNewTab(doc.url || undefined, doc.name || 'Compliance Document')}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-black hover:bg-primary/90 transition-all cursor-pointer shadow-sm active:scale-95 flex-shrink-0 ml-2"
+                            title="View document"
+                          >
+                            <Eye size={12} />
+                            <span>View Document</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })()}
 
-            {selectedItem.notes && (
-              <div className="px-6 pb-4">
-                <div className="text-xs text-muted-foreground mb-1">Notes</div>
-                <div className="text-sm p-3 rounded-lg" style={{ background: 'var(--surface2)' }}>
-                  {selectedItem.notes}
-                </div>
+            <div className="px-6 pb-4">
+              <div className="text-xs text-muted-foreground mb-1">Notes</div>
+              <div className="text-sm p-3 rounded-lg" style={{ background: 'var(--surface2)' }}>
+                {selectedItem.notes || '—'}
               </div>
-            )}
+            </div>
             <div className="flex items-center justify-between p-6 pt-0 border-t border-border mt-4">
               <div className="flex items-center gap-2">
                 {hasWriteAccess && (
@@ -2090,24 +2133,18 @@ export default function ComplianceRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Compliance Certificate / Report / Document (Optional)"
+                    label="Compliance Certificates / Reports / Documents (Optional)"
+                    documents={addForm.documents}
                     documentName={addForm.documentName}
                     documentUrl={addForm.documentUrl}
                     documentSize={addForm.documentSize}
-                    onUpload={({ name, url, size }) =>
+                    onDocumentsChange={(docs) =>
                       setAddForm({
                         ...addForm,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      })
-                    }
-                    onRemove={() =>
-                      setAddForm({
-                        ...addForm,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       })
                     }
                   />
@@ -2388,24 +2425,19 @@ export default function ComplianceRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Compliance Certificate / Report / Document (Optional)"
+                    label="Compliance Certificates / Reports / Documents (Optional)"
+                    documents={getRecordDocuments(editingItem)}
                     documentName={(editingItem as any).documentName || (editingItem as any).document || (editingItem as any).certificateUrl || (editingItem as any).certificateName || ''}
                     documentUrl={(editingItem as any).documentUrl || (editingItem as any).certificateUrl}
                     documentSize={(editingItem as any).documentSize}
-                    onUpload={({ name, url, size }) =>
+                    onDocumentsChange={(docs) =>
                       setEditingItem({
                         ...editingItem,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      } as any)
-                    }
-                    onRemove={() =>
-                      setEditingItem({
-                        ...editingItem,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        document: docs[0]?.name || '',
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       } as any)
                     }
                   />
@@ -2739,6 +2771,147 @@ export default function ComplianceRegisterClient() {
         confirmButtonText={`Delete ${selectedComplianceIds.length} Items`}
         isDeleting={isBulkDeletingCompliance}
       />
+
+      {/* Document Viewer Modal */}
+      {viewingDocument && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 samko-modal-overlay"
+          onClick={() => setViewingDocument(null)}
+        >
+          <div
+            className="rounded-2xl border border-border-strong w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl samko-modal-card"
+            style={{ background: 'var(--card)', borderColor: 'var(--border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-start justify-between p-5 border-b border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-amber-500/15 text-amber-400 border border-amber-500/25 flex-shrink-0">
+                  <FileText size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-head font-bold text-base text-foreground">
+                    Compliance Document
+                  </h3>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {viewingDocument.complianceId || '—'} · {viewingDocument.hotel || '—'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="text-muted-foreground hover:text-foreground text-xl font-bold px-2 py-1 rounded hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 flex flex-col gap-3 flex-1 overflow-y-auto">
+              {(() => {
+                const viewDocs =
+                  viewingDocument.documents && viewingDocument.documents.length > 0
+                    ? viewingDocument.documents
+                    : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                return (
+                  <div className="p-3.5 rounded-xl border border-border/60 space-y-2" style={{ background: 'var(--surface2)' }}>
+                    <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                      Document References / Files ({viewDocs.length})
+                    </div>
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {viewDocs.map((doc, idx) => (
+                        <div
+                          key={doc.id || `${doc.name}-${idx}`}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border/50 bg-surface/60"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-foreground break-words">
+                              {doc.name}
+                            </div>
+                            {doc.size && (
+                              <div className="text-[10px] font-mono text-muted-foreground">
+                                {doc.size}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview({
+                                documents: viewDocs,
+                                initialIndex: idx,
+                                url: doc.url,
+                                name: doc.name || 'Document',
+                                subtitle: `${viewingDocument.complianceId || 'Compliance'} · ${viewingDocument.hotel || ''}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold flex-shrink-0 cursor-pointer"
+                            style={{ background: 'var(--primary)', color: '#000' }}
+                          >
+                            <Eye size={11} /> Open
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+              <div className="p-3 rounded-xl border border-border/60" style={{ background: 'var(--surface2)' }}>
+                <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                  Compliance Item
+                </div>
+                <div className="text-xs font-medium text-foreground">
+                  {viewingDocument.itemName || '—'}
+                </div>
+              </div>
+              {viewingDocument.notes && (
+                <div className="p-3 rounded-xl border border-border/60" style={{ background: 'var(--surface2)' }}>
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+                    Notes
+                  </div>
+                  <div className="text-xs text-muted-foreground leading-relaxed">
+                    {viewingDocument.notes}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div
+              className="flex items-center justify-end gap-2 p-4 border-t border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-border cursor-pointer"
+                style={{ background: 'var(--surface)', color: 'var(--text2)' }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const viewDocs =
+                    viewingDocument.documents && viewingDocument.documents.length > 0
+                      ? viewingDocument.documents
+                      : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                  openDocumentPreview({
+                    documents: viewDocs,
+                    initialIndex: 0,
+                    url: viewDocs[0]?.url || viewingDocument.url,
+                    name: viewDocs[0]?.name || viewingDocument.name,
+                    subtitle: `${viewingDocument.complianceId || 'Compliance'} · ${viewingDocument.hotel || ''}`,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                style={{ background: 'var(--primary)', color: '#000' }}
+              >
+                <Eye size={13} /> Open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

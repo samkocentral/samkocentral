@@ -43,10 +43,10 @@ import TableCheckbox from '@/components/ui/TableCheckbox';
 import BulkActionBar from '@/components/ui/BulkActionBar';
 import ConfirmDeleteModal from '@/components/modals/ConfirmDeleteModal';
 import { getLivePropertyNames } from '@/hooks/useLiveProperties';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { openDocumentInNewTab, openDocumentPreview, AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 
-type PolicyStatus = 'active' | 'expiring-soon' | 'expired' | 'pending-renewal';
+type PolicyStatus = 'active' | 'expiring-soon' | 'expired' | 'pending-renewal' | 'flagged';
 
 interface InsurancePolicy {
   id: string;
@@ -55,18 +55,22 @@ interface InsurancePolicy {
   insuranceCompany: string;
   broker: string;
   hotel: string;
-  coverageAmount: number;
-  annualPremium: number;
+  coverageAmount: number | null;
+  annualPremium: number | null;
   startDate: string;
   expiryDate: string;
   renewalDate: string;
-  excessAmount: number;
+  excessAmount: number | null;
   responsibleManager: string;
   contactPerson: string;
   emergencyPhone: string;
   status: PolicyStatus;
   notes?: string;
   portal?: 'propco' | 'opco';
+  document?: string;
+  documentName?: string;
+  documentUrl?: string;
+  documentSize?: string;
 }
 
 interface Claim {
@@ -193,6 +197,7 @@ const STATUS_CONFIG: Record<PolicyStatus, { label: string; bg: string; color: st
   'expiring-soon': { label: 'Expiring Soon', bg: 'rgba(245,158,11,0.12)', color: '#f59e0b' },
   expired: { label: 'Expired', bg: 'rgba(244,63,94,0.12)', color: '#f43f5e' },
   'pending-renewal': { label: 'Pending Renewal', bg: 'rgba(96,165,250,0.12)', color: '#60a5fa' },
+  flagged: { label: 'Flagged', bg: 'rgba(249,115,22,0.12)', color: '#f97316' },
 };
 
 const CLAIM_STATUS: Record<string, { bg: string; color: string }> = {
@@ -202,85 +207,97 @@ const CLAIM_STATUS: Record<string, { bg: string; color: string }> = {
   rejected: { bg: 'rgba(148,163,184,0.12)', color: '#94a3b8' },
 };
 
-function daysUntil(dateStr?: string): number {
-  if (!dateStr) return 0;
+function daysUntil(dateStr?: string | null): number | null {
+  if (!dateStr) return null;
   const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return 0;
+  if (isNaN(d.getTime())) return null;
   const now = new Date();
   return Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 function fmt(n: number | undefined | null): string {
-  if (typeof n !== 'number' || isNaN(n)) return '£0';
+  if (typeof n !== 'number' || isNaN(n)) return '—';
   if (n >= 1000000) return `£${(n / 1000000).toFixed(1)}M`;
   if (n >= 1000) return `£${(n / 1000).toFixed(0)}k`;
   return `£${n.toLocaleString('en-GB')}`;
 }
 
-function formatDateSafe(dStr?: string): string {
+function formatDateSafe(dStr?: string | null): string {
   if (!dStr) return '—';
   const d = new Date(dStr);
   return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB');
 }
 
+function parseOptionalAmount(val: any): number | null {
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'number') return isNaN(val) ? null : val;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    const cleaned = trimmed.replace(/[^0-9.-]/g, '');
+    if (!cleaned) return null;
+    const n = parseFloat(cleaned);
+    return isNaN(n) ? null : n;
+  }
+  return null;
+}
+
 function normalizePolicy(item: any): InsurancePolicy {
-  let coverageNum = 0;
-  if (typeof item.coverageAmount === 'number' && !isNaN(item.coverageAmount)) {
-    coverageNum = item.coverageAmount;
-  } else if (typeof item.coverage === 'number' && !isNaN(item.coverage)) {
-    coverageNum = item.coverage;
-  } else if (typeof item.coverage === 'string') {
-    coverageNum = parseFloat(item.coverage.replace(/[^0-9.]/g, '')) || 0;
-  } else if (typeof item.coverageAmount === 'string') {
-    coverageNum = parseFloat(item.coverageAmount.replace(/[^0-9.]/g, '')) || 0;
-  }
+  const coverageNum =
+    parseOptionalAmount(item.coverageAmount) ??
+    parseOptionalAmount(item.coverage) ??
+    parseOptionalAmount(item['Coverage (£)']);
 
-  let premiumNum = 0;
-  if (typeof item.annualPremium === 'number' && !isNaN(item.annualPremium)) {
-    premiumNum = item.annualPremium;
-  } else if (typeof item.annualPremium === 'string') {
-    premiumNum = parseFloat(item.annualPremium.replace(/[^0-9.]/g, '')) || 0;
-  } else if (typeof item.premium === 'number' && !isNaN(item.premium)) {
-    premiumNum = item.premium;
-  } else if (typeof item.premium === 'string') {
-    premiumNum = parseFloat(item.premium.replace(/[^0-9.]/g, '')) || 0;
-  }
+  const premiumNum =
+    parseOptionalAmount(item.annualPremium) ??
+    parseOptionalAmount(item.premium) ??
+    parseOptionalAmount(item['Annual Premium (£)']);
 
-  let excessNum = 2500;
-  if (typeof item.excessAmount === 'number' && !isNaN(item.excessAmount)) {
-    excessNum = item.excessAmount;
-  } else if (typeof item.excessAmount === 'string') {
-    excessNum = parseFloat(item.excessAmount.replace(/[^0-9.]/g, '')) || 2500;
-  } else if (typeof item.excess === 'number' && !isNaN(item.excess)) {
-    excessNum = item.excess;
-  }
+  const excessNum =
+    parseOptionalAmount(item.excessAmount) ??
+    parseOptionalAmount(item.excess) ??
+    parseOptionalAmount(item['Excess Amount (£)']);
 
-  const hotelName = item.hotel || item.property || 'Crowne Plaza Kingston-south';
-  const companyName = item.insuranceCompany || item.company || 'Aviva UK';
-  const managerName = item.responsibleManager || item.manager || 'Marcus Webb';
-  const expiry = item.expiryDate || item.expiry || '2026-12-31';
+  const hotelName = String(item.hotel || item.property || item.site || '').trim();
+  const companyName = String(
+    item.insuranceCompany || item.company || item.insurer || item.provider || ''
+  ).trim();
+  const brokerName = String(item.broker || item.Broker || '').trim();
+  const managerName = String(
+    item.responsibleManager || item.manager || item['Responsible Manager'] || ''
+  ).trim();
 
-  const expiryDateObj = new Date(expiry);
-  const isValidExpiry = !isNaN(expiryDateObj.getTime());
+  const rawStart = item.startDate || item.effectiveDate || item.effective_date || '';
   const startDateStr =
-    item.startDate && !isNaN(new Date(item.startDate).getTime())
-      ? item.startDate
-      : isValidExpiry
-        ? new Date(expiryDateObj.getTime() - 365 * 86400000).toISOString().split('T')[0]
-        : '2026-01-01';
+    rawStart && !isNaN(new Date(rawStart).getTime()) ? String(rawStart).trim() : '';
+
+  const rawExpiry = item.expiryDate || item.expiry || '';
+  const expiryDateObj = new Date(rawExpiry);
+  const isValidExpiry = Boolean(rawExpiry) && !isNaN(expiryDateObj.getTime());
+  const expiry = isValidExpiry ? String(rawExpiry).trim() : '';
+
+  const rawRenewal = item.renewalDate || '';
   const renewalDateStr =
-    item.renewalDate && !isNaN(new Date(item.renewalDate).getTime())
-      ? item.renewalDate
+    rawRenewal && !isNaN(new Date(rawRenewal).getTime())
+      ? String(rawRenewal).trim()
       : isValidExpiry
         ? new Date(expiryDateObj.getTime() - 30 * 86400000).toISOString().split('T')[0]
-        : '2026-11-30';
+        : '';
+
+  const notesText = String(item.notes || item['Notes / Flags'] || '').trim();
+  const normalizedDocs = Array.isArray(item.documents)
+    ? getRecordDocuments({ documents: item.documents })
+    : getRecordDocuments(item);
+  const docName = normalizedDocs[0]?.name || '';
+  const docUrl = normalizedDocs[0]?.url || '';
 
   return {
+    ...item,
     id: String(item.id || item.policyNumber || Math.random()),
-    policyNumber: item.policyNumber || 'POL-2026-001',
-    insuranceType: item.insuranceType || item.type || 'Property & Buildings',
+    policyNumber: String(item.policyNumber || '').trim(),
+    insuranceType: String(item.insuranceType || item.type || '').trim(),
     insuranceCompany: companyName,
-    broker: item.broker || 'Marsh UK',
+    broker: brokerName,
     hotel: hotelName,
     coverageAmount: coverageNum,
     annualPremium: premiumNum,
@@ -289,10 +306,19 @@ function normalizePolicy(item: any): InsurancePolicy {
     renewalDate: renewalDateStr,
     excessAmount: excessNum,
     responsibleManager: managerName,
-    contactPerson: item.contactPerson || 'Sarah Thompson',
-    emergencyPhone: item.emergencyPhone || '+44 800 123 4567',
+    contactPerson: String(item.contactPerson || '').trim(),
+    emergencyPhone: String(item.emergencyPhone || '').trim(),
     status: (item.status as PolicyStatus) || 'active',
-    notes: item.notes || '',
+    notes: notesText,
+    document: docName,
+    documentName: docName,
+    documentUrl: docUrl,
+    documents: normalizedDocs,
+    portal: item.portal
+      ? String(item.portal).toLowerCase() === 'opco'
+        ? 'opco'
+        : 'propco'
+      : undefined,
   };
 }
 
@@ -315,12 +341,8 @@ export default function InsuranceRegisterClient() {
         const cached = sessionStorage.getItem('samko_cache_insurance');
         if (cached) {
           const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0 && parsed.length <= 3)
+          if (Array.isArray(parsed) && parsed.length > 0)
             return parsed.map(normalizePolicy);
-          else {
-            sessionStorage.removeItem('samko_cache_insurance');
-            localStorage.removeItem('samko_insurance_policies');
-          }
         }
       } catch {}
     }
@@ -363,6 +385,16 @@ export default function InsuranceRegisterClient() {
   const [filterHotel, setFilterHotel] = useState<string[]>([]);
   const [filterStatus, setFilterStatus] = useState<string[]>([]);
   const [selectedPolicy, setSelectedPolicy] = useState<InsurancePolicy | null>(null);
+  const [viewingDocument, setViewingDocument] = useState<{
+    name: string;
+    url?: string;
+    documents?: AttachedDocument[];
+    policyNumber?: string;
+    insuranceType?: string;
+    hotel?: string;
+    insuranceCompany?: string;
+    notes?: string;
+  } | null>(null);
   // Dynamic Categories and Types state
   const [customTypes, setCustomTypes] = useState<string[]>(() => {
     if (typeof window !== 'undefined') {
@@ -674,6 +706,10 @@ export default function InsuranceRegisterClient() {
     description: '',
     amount: '',
     status: 'open' as 'open' | 'in-progress' | 'settled' | 'rejected',
+    documentName: '',
+    documentUrl: '',
+    documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
   // Add form state
@@ -697,9 +733,10 @@ export default function InsuranceRegisterClient() {
     documentName: '',
     documentUrl: '',
     documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
-  const fetchInsurance = useCallback(async () => {
+  const fetchInsurance = useCallback(async (isRetry = false) => {
     try {
       setLoading(true);
       const [insRes, propsRes, claimsRes] = await Promise.allSettled([
@@ -718,6 +755,10 @@ export default function InsuranceRegisterClient() {
         try {
           sessionStorage.setItem('samko_cache_insurance', JSON.stringify(insRes.value.data));
         } catch {}
+      } else if (!isRetry) {
+        setTimeout(() => {
+          fetchInsurance(true);
+        }, 2500);
       }
       if (
         propsRes.status === 'fulfilled' &&
@@ -737,6 +778,11 @@ export default function InsuranceRegisterClient() {
       }
     } catch (err) {
       console.warn('Using local fallback insurance data:', err);
+      if (!isRetry) {
+        setTimeout(() => {
+          fetchInsurance(true);
+        }, 2500);
+      }
     } finally {
       setLoading(false);
     }
@@ -744,8 +790,11 @@ export default function InsuranceRegisterClient() {
 
   useEffect(() => {
     fetchInsurance();
-    const handleDataChanged = () => {
-      fetchInsurance();
+    const handleDataChanged = (e: any) => {
+      if (e?.detail?.localUpdated) return;
+      if (!e?.detail?.type || ['insurance', 'claims', 'properties'].includes(e.detail.type)) {
+        fetchInsurance();
+      }
     };
     window.addEventListener('samko:data-changed', handleDataChanged);
     return () => window.removeEventListener('samko:data-changed', handleDataChanged);
@@ -785,6 +834,15 @@ export default function InsuranceRegisterClient() {
       const res = await api.insurance.create(payload);
       const created = normalizePolicy(res.data || { ...payload, id: `ins-${Date.now()}` });
       setPolicies((prev) => [created, ...prev]);
+      setAddForm((prev) => ({
+        ...prev,
+        policyNumber: '',
+        notes: '',
+        documentName: '',
+        documentUrl: '',
+        documentSize: '',
+        documents: [],
+      }));
       setShowAddModal(false);
       toast.success('Insurance policy created', {
         description: `Policy ${created.policyNumber} (${created.insuranceType}) registered successfully`,
@@ -812,9 +870,9 @@ export default function InsuranceRegisterClient() {
     try {
       const updated = normalizePolicy({
         ...editingPolicy,
-        coverageAmount: Number(editingPolicy.coverageAmount),
-        annualPremium: Number(editingPolicy.annualPremium),
-        excessAmount: Number(editingPolicy.excessAmount),
+        coverageAmount: parseOptionalAmount(editingPolicy.coverageAmount),
+        annualPremium: parseOptionalAmount(editingPolicy.annualPremium),
+        excessAmount: parseOptionalAmount(editingPolicy.excessAmount),
       });
       setPolicies((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       if (selectedPolicy?.id === updated.id) {
@@ -826,7 +884,9 @@ export default function InsuranceRegisterClient() {
       });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
-          new CustomEvent('samko:data-changed', { detail: { type: 'insurance', id: updated.id } })
+          new CustomEvent('samko:data-changed', {
+            detail: { type: 'insurance', id: updated.id, localUpdated: true },
+          })
         );
       }
       await api.insurance.update(updated.id, updated);
@@ -872,21 +932,33 @@ export default function InsuranceRegisterClient() {
         'Policy Number',
         'Insurance Type',
         'Company',
+        'Broker',
         'Property',
         'Coverage Amount',
         'Annual Premium',
+        'Excess Amount',
+        'Start Date',
         'Expiry Date',
+        'Responsible Manager',
         'Status',
+        'Notes / Flags',
+        'Document',
       ];
       const rows = filtered.map((p) => [
-        `"${p.policyNumber}"`,
-        `"${p.insuranceType}"`,
-        `"${p.insuranceCompany}"`,
-        `"${p.hotel}"`,
-        p.coverageAmount,
-        p.annualPremium,
-        `"${p.expiryDate}"`,
-        `"${p.status}"`,
+        `"${p.policyNumber || ''}"`,
+        `"${p.insuranceType || ''}"`,
+        `"${p.insuranceCompany || ''}"`,
+        `"${p.broker || ''}"`,
+        `"${p.hotel || ''}"`,
+        p.coverageAmount ?? '',
+        p.annualPremium ?? '',
+        p.excessAmount ?? '',
+        `"${p.startDate || ''}"`,
+        `"${p.expiryDate || ''}"`,
+        `"${p.responsibleManager || ''}"`,
+        `"${p.status || ''}"`,
+        `"${(p.notes || '').replace(/"/g, '""')}"`,
+        `"${p.documentName || p.document || ''}"`,
       ]);
       csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     } else if (activeTab === 'claims') {
@@ -920,13 +992,13 @@ export default function InsuranceRegisterClient() {
         'Status',
       ];
       const rows = renewalsDue.map((p) => [
-        `"${p.policyNumber}"`,
-        `"${p.insuranceType}"`,
-        `"${p.insuranceCompany}"`,
-        `"${p.hotel}"`,
-        `"${p.renewalDate}"`,
-        daysUntil(p.renewalDate),
-        `"${p.status}"`,
+        `"${p.policyNumber || ''}"`,
+        `"${p.insuranceType || ''}"`,
+        `"${p.insuranceCompany || ''}"`,
+        `"${p.hotel || ''}"`,
+        `"${p.renewalDate || ''}"`,
+        daysUntil(p.renewalDate) ?? '',
+        `"${p.status || ''}"`,
       ]);
       csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     }
@@ -946,7 +1018,7 @@ export default function InsuranceRegisterClient() {
   const handleScheduleReminder = (policy: InsurancePolicy) => {
     const days = daysUntil(policy.renewalDate);
     toast.success(
-      `Reminder scheduled for ${policy.insuranceType} (${days > 0 ? `${days} days before renewal` : 'due immediately'})`
+      `Reminder scheduled for ${policy.insuranceType} (${days !== null && days > 0 ? `${days} days before renewal` : 'due immediately'})`
     );
   };
 
@@ -983,6 +1055,10 @@ export default function InsuranceRegisterClient() {
         description: '',
         amount: '',
         status: 'open',
+        documentName: '',
+        documentUrl: '',
+        documentSize: '',
+        documents: [],
       });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('samko:data-changed', { detail: { type: 'claims' } }));
@@ -1088,7 +1164,7 @@ export default function InsuranceRegisterClient() {
   const totalPremium = accessiblePolicies.reduce((s, p) => s + (p.annualPremium || 0), 0);
   const expiringSoon = accessiblePolicies.filter((p) => {
     const d = daysUntil(p.expiryDate);
-    return d >= 0 && d <= 30;
+    return d !== null && d >= 0 && d <= 30;
   }).length;
   const expiredCount = accessiblePolicies.filter((p) => p.status === 'expired').length;
 
@@ -1303,7 +1379,7 @@ export default function InsuranceRegisterClient() {
 
   const renewalsDue = accessiblePolicies.filter((p) => {
     const d = daysUntil(p.renewalDate);
-    return d >= 0 && d <= 90;
+    return d !== null && d >= 0 && d <= 90;
   });
 
   return (
@@ -1568,9 +1644,10 @@ export default function InsuranceRegisterClient() {
                 multiple
                 options={[
                   { value: 'active', label: 'Active', color: '#3dd68c' },
-                  { value: 'pending', label: 'Pending Renewal', color: '#f59e0b' },
+                  { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                   { value: 'expired', label: 'Expired', color: '#f43f5e' },
-                  { value: 'cancelled', label: 'Cancelled', color: '#94a3b8' },
+                  { value: 'flagged', label: 'Flagged', color: '#f97316' },
+                  { value: 'pending-renewal', label: 'Pending Renewal', color: '#60a5fa' },
                 ]}
                 onChange={setFilterStatus}
               />
@@ -1597,21 +1674,24 @@ export default function InsuranceRegisterClient() {
                       </th>
                     )}
                     {[
-                      'Policy No.',
+                      'Policy Number',
                       'Insurance Type',
-                      'Company',
+                      'Insurance Company',
+                      'Broker',
                       'Property',
-                      'Coverage',
-                      'Annual Premium',
+                      'Coverage Amount (£)',
+                      'Annual Premium (£)',
+                      'Excess Amount (£)',
+                      'Start Date',
                       'Expiry Date',
-                      'Days Left',
-                      'Manager',
+                      'Responsible Manager',
                       'Status',
+                      'Notes / Flags',
                       'Document',
                       '',
-                    ].map((h) => (
+                    ].map((h, idx) => (
                       <th
-                        key={h}
+                        key={h || `actions-${idx}`}
                         className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap"
                       >
                         {h}
@@ -1621,8 +1701,10 @@ export default function InsuranceRegisterClient() {
                 </thead>
                 <tbody>
                   {paginatedPolicies.map((policy) => {
-                    const days = daysUntil(policy.expiryDate);
                     const sc = STATUS_CONFIG[policy.status] || STATUS_CONFIG.active;
+                    const policyDocs = getRecordDocuments(policy);
+                    const docName = policyDocs[0]?.name || '';
+                    const docUrl = policyDocs[0]?.url || '';
                     return (
                       <tr
                         key={policy.id}
@@ -1647,45 +1729,59 @@ export default function InsuranceRegisterClient() {
                             <TableCheckbox
                               checked={selectedPolicyIds.includes(policy.id)}
                               onChange={() => handleTogglePolicySelect(policy.id)}
-                              title={`Select ${policy.policyNumber}`}
+                              title={`Select ${policy.policyNumber || 'policy'}`}
                             />
                           </td>
                         )}
                         <td className="px-4 py-3 text-xs font-mono text-muted-foreground whitespace-nowrap">
-                          {policy.policyNumber}
+                          {policy.policyNumber || '—'}
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-medium text-sm">{policy.insuranceType}</div>
+                          <div className="font-medium text-sm">{policy.insuranceType || '—'}</div>
                         </td>
                         <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
-                          {policy.insuranceCompany}
+                          {policy.insuranceCompany || '—'}
+                        </td>
+                        <td
+                          className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap max-w-44 truncate"
+                          title={policy.broker || '—'}
+                        >
+                          {policy.broker || '—'}
                         </td>
                         <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
-                          {policy.hotel}
+                          {policy.hotel || '—'}
                         </td>
                         <td className="px-4 py-3 text-sm font-medium whitespace-nowrap">
                           {fmt(policy.coverageAmount)}
                         </td>
                         <td className="px-4 py-3 text-sm font-medium whitespace-nowrap">
-                          {fmt(policy.annualPremium)}/yr
+                          {policy.annualPremium !== null && policy.annualPremium !== undefined
+                            ? `${fmt(policy.annualPremium)}/yr`
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-sm font-medium whitespace-nowrap text-muted-foreground">
+                          {fmt(policy.excessAmount)}
+                        </td>
+                        <td className="px-4 py-3 text-sm whitespace-nowrap text-muted-foreground">
+                          {policy.startDate && !isNaN(new Date(policy.startDate).getTime())
+                            ? new Date(policy.startDate).toLocaleDateString('en-GB', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })
+                            : '—'}
                         </td>
                         <td className="px-4 py-3 text-sm whitespace-nowrap">
-                          {new Date(policy.expiryDate).toLocaleDateString('en-GB', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
-                        </td>
-                        <td
-                          className="px-4 py-3 text-sm font-semibold whitespace-nowrap"
-                          style={{
-                            color: days < 0 ? '#f43f5e' : days <= 30 ? '#f59e0b' : '#3dd68c',
-                          }}
-                        >
-                          {days < 0 ? `${Math.abs(days)}d expired` : `${days}d`}
+                          {policy.expiryDate && !isNaN(new Date(policy.expiryDate).getTime())
+                            ? new Date(policy.expiryDate).toLocaleDateString('en-GB', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })
+                            : '—'}
                         </td>
                         <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
-                          {policy.responsibleManager}
+                          {policy.responsibleManager || '—'}
                         </td>
                         <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                           {isViewer ? (
@@ -1717,6 +1813,7 @@ export default function InsuranceRegisterClient() {
                                   color: '#f59e0b',
                                 },
                                 { value: 'expired', label: 'Expired', color: '#f43f5e' },
+                                { value: 'flagged', label: 'Flagged', color: '#f97316' },
                                 {
                                   value: 'pending-renewal',
                                   label: 'Pending Renewal',
@@ -1731,10 +1828,29 @@ export default function InsuranceRegisterClient() {
                             />
                           )}
                         </td>
+                        <td
+                          className="px-4 py-3 text-xs text-muted-foreground max-w-[220px] truncate"
+                          title={policy.notes || '—'}
+                        >
+                          {policy.notes || '—'}
+                        </td>
                         <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                           <DocumentTableCell
-                            documentName={(policy as any).documentName || (policy as any).document || (policy as any).policyDocument}
-                            documentUrl={(policy as any).documentUrl}
+                            documentName={docName}
+                            documentUrl={docUrl}
+                            documents={policyDocs}
+                            onView={() =>
+                              setViewingDocument({
+                                name: docName || 'Policy Document',
+                                url: docUrl || undefined,
+                                documents: policyDocs,
+                                policyNumber: policy.policyNumber,
+                                insuranceType: policy.insuranceType,
+                                hotel: policy.hotel,
+                                insuranceCompany: policy.insuranceCompany,
+                                notes: policy.notes,
+                              })
+                            }
                           />
                         </td>
                         <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
@@ -1930,6 +2046,19 @@ export default function InsuranceRegisterClient() {
                             <DocumentTableCell
                               documentName={(claim as any).documentName || (claim as any).document}
                               documentUrl={(claim as any).documentUrl}
+                              documents={getRecordDocuments(claim)}
+                              onView={() => {
+                                const claimDocs = getRecordDocuments(claim);
+                                setViewingDocument({
+                                  name: claimDocs[0]?.name || 'Claim Document',
+                                  url: claimDocs[0]?.url || undefined,
+                                  documents: claimDocs,
+                                  policyNumber: claim.policyNumber,
+                                  insuranceType: 'Insurance Claim',
+                                  hotel: claim.hotel,
+                                  notes: claim.description,
+                                });
+                              }}
                             />
                           </td>
                           <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
@@ -2000,7 +2129,7 @@ export default function InsuranceRegisterClient() {
             ) : (
               <div className="flex flex-col gap-3">
                 {renewalsDue.map((policy) => {
-                  const days = daysUntil(policy.renewalDate);
+                  const days = daysUntil(policy.renewalDate) ?? 0;
                   const sc = STATUS_CONFIG[policy.status];
                   return (
                     <div
@@ -2095,7 +2224,8 @@ export default function InsuranceRegisterClient() {
                   {selectedPolicy.insuranceType}
                 </h2>
                 <p className="text-sm text-muted-foreground mt-0.5">
-                  {selectedPolicy.insuranceCompany} · Broker: {selectedPolicy.broker || 'Marsh UK'}
+                  {selectedPolicy.insuranceCompany || '—'} · Broker:{' '}
+                  {selectedPolicy.broker || '—'}
                 </p>
               </div>
               <button
@@ -2109,7 +2239,13 @@ export default function InsuranceRegisterClient() {
               {[
                 ['Property', selectedPolicy.hotel || '—'],
                 ['Coverage Amount', fmt(selectedPolicy.coverageAmount)],
-                ['Annual Premium', `${fmt(selectedPolicy.annualPremium)}/yr`],
+                [
+                  'Annual Premium',
+                  selectedPolicy.annualPremium !== null &&
+                  selectedPolicy.annualPremium !== undefined
+                    ? `${fmt(selectedPolicy.annualPremium)}/yr`
+                    : '—',
+                ],
                 ['Excess Amount', fmt(selectedPolicy.excessAmount)],
                 ['Start Date', formatDateSafe(selectedPolicy.startDate)],
                 ['Expiry Date', formatDateSafe(selectedPolicy.expiryDate)],
@@ -2130,19 +2266,56 @@ export default function InsuranceRegisterClient() {
                 </div>
               ))}
             </div>
-            {selectedPolicy.notes && (
-              <div className="px-6 pb-4" style={{ background: 'var(--card)' }}>
-                <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider mb-1.5">
-                  Notes
+            {(() => {
+              const policyDocs = getRecordDocuments(selectedPolicy);
+              return (
+                <div className="px-6 pb-4" style={{ background: 'var(--card)' }}>
+                  <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider mb-1.5">
+                    Documents ({policyDocs.length})
+                  </div>
+                  {policyDocs.length === 0 ? (
+                    <div
+                      className="p-3.5 rounded-xl border border-border/60 text-sm text-muted-foreground"
+                      style={{ background: 'var(--surface2)' }}
+                    >
+                      —
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {policyDocs.map((doc, idx) => (
+                        <div
+                          key={doc.id || `${doc.name}-${idx}`}
+                          className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border/60"
+                          style={{ background: 'var(--surface2)' }}
+                        >
+                          <span className="text-sm text-foreground truncate" title={doc.name}>
+                            {doc.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openDocumentInNewTab(doc.url || undefined, doc.name || 'Policy Document')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-semibold flex-shrink-0 cursor-pointer transition-colors"
+                          >
+                            <Eye size={12} /> View Document
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div
-                  className="text-sm p-3.5 rounded-xl border border-border/60"
-                  style={{ background: 'var(--surface2)' }}
-                >
-                  {selectedPolicy.notes}
-                </div>
+              );
+            })()}
+            <div className="px-6 pb-4" style={{ background: 'var(--card)' }}>
+              <div className="text-xs text-muted-foreground font-medium uppercase tracking-wider mb-1.5">
+                Notes / Flags
               </div>
-            )}
+              <div
+                className="text-sm p-3.5 rounded-xl border border-border/60"
+                style={{ background: 'var(--surface2)' }}
+              >
+                {selectedPolicy.notes || '—'}
+              </div>
+            </div>
             <div
               className="flex items-center justify-between gap-2 p-6 border-t border-border"
               style={{ background: 'var(--surface2)' }}
@@ -2347,30 +2520,25 @@ export default function InsuranceRegisterClient() {
                       { value: 'active', label: 'Active', color: '#3dd68c' },
                       { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                       { value: 'expired', label: 'Expired', color: '#f43f5e' },
+                      { value: 'flagged', label: 'Flagged', color: '#f97316' },
                       { value: 'pending-renewal', label: 'Pending Renewal', color: '#60a5fa' },
                     ]}
                   />
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Policy Document / Schedule / Certificate (Optional)"
+                    label="Policy Documents / Schedules / Certificates (Optional)"
+                    documents={addForm.documents}
                     documentName={addForm.documentName}
                     documentUrl={addForm.documentUrl}
                     documentSize={addForm.documentSize}
-                    onUpload={({ name, url, size }) =>
+                    onDocumentsChange={(docs) =>
                       setAddForm({
                         ...addForm,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      })
-                    }
-                    onRemove={() =>
-                      setAddForm({
-                        ...addForm,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       })
                     }
                   />
@@ -2510,11 +2678,11 @@ export default function InsuranceRegisterClient() {
                   </label>
                   <input
                     type="number"
-                    value={editingPolicy.coverageAmount}
+                    value={editingPolicy.coverageAmount ?? ''}
                     onChange={(e) =>
                       setEditingPolicy({
                         ...editingPolicy,
-                        coverageAmount: Number(e.target.value) || 0,
+                        coverageAmount: e.target.value === '' ? null : Number(e.target.value),
                       })
                     }
                     className="rounded-lg border border-border px-3 py-2 text-sm outline-none"
@@ -2527,11 +2695,11 @@ export default function InsuranceRegisterClient() {
                   </label>
                   <input
                     type="number"
-                    value={editingPolicy.annualPremium}
+                    value={editingPolicy.annualPremium ?? ''}
                     onChange={(e) =>
                       setEditingPolicy({
                         ...editingPolicy,
-                        annualPremium: Number(e.target.value) || 0,
+                        annualPremium: e.target.value === '' ? null : Number(e.target.value),
                       })
                     }
                     className="rounded-lg border border-border px-3 py-2 text-sm outline-none"
@@ -2544,11 +2712,11 @@ export default function InsuranceRegisterClient() {
                   </label>
                   <input
                     type="number"
-                    value={editingPolicy.excessAmount}
+                    value={editingPolicy.excessAmount ?? ''}
                     onChange={(e) =>
                       setEditingPolicy({
                         ...editingPolicy,
-                        excessAmount: Number(e.target.value) || 0,
+                        excessAmount: e.target.value === '' ? null : Number(e.target.value),
                       })
                     }
                     className="rounded-lg border border-border px-3 py-2 text-sm outline-none"
@@ -2612,6 +2780,7 @@ export default function InsuranceRegisterClient() {
                       { value: 'active', label: 'Active', color: '#3dd68c' },
                       { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                       { value: 'expired', label: 'Expired', color: '#f43f5e' },
+                      { value: 'flagged', label: 'Flagged', color: '#f97316' },
                       { value: 'pending-renewal', label: 'Pending Renewal', color: '#60a5fa' },
                     ]}
                   />
@@ -2630,24 +2799,19 @@ export default function InsuranceRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Policy Document / Schedule / Certificate (Optional)"
+                    label="Policy Documents / Schedules / Certificates (Optional)"
+                    documents={getRecordDocuments(editingPolicy)}
                     documentName={(editingPolicy as any).documentName || (editingPolicy as any).document || (editingPolicy as any).policyDocument || ''}
                     documentUrl={(editingPolicy as any).documentUrl || (editingPolicy as any).policyDocumentUrl}
                     documentSize={(editingPolicy as any).documentSize}
-                    onUpload={({ name, url, size }) =>
+                    onDocumentsChange={(docs) =>
                       setEditingPolicy({
                         ...editingPolicy,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      } as any)
-                    }
-                    onRemove={() =>
-                      setEditingPolicy({
-                        ...editingPolicy,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        document: docs[0]?.name || '',
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       } as any)
                     }
                   />
@@ -2860,6 +3024,24 @@ export default function InsuranceRegisterClient() {
                     style={{ background: 'var(--surface2)', color: 'var(--foreground)' }}
                   />
                 </div>
+                <div className="col-span-2">
+                  <DocumentUploadField
+                    label="Claim Documents / Evidence / Reports (Optional)"
+                    documents={claimForm.documents}
+                    documentName={claimForm.documentName}
+                    documentUrl={claimForm.documentUrl}
+                    documentSize={claimForm.documentSize}
+                    onDocumentsChange={(docs) =>
+                      setClaimForm({
+                        ...claimForm,
+                        documents: docs,
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
+                      })
+                    }
+                  />
+                </div>
               </div>
               <div className="flex justify-end gap-3 pt-3 border-t border-border mt-2">
                 <button
@@ -3023,24 +3205,19 @@ export default function InsuranceRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Claim Document / Evidence / Report (Optional)"
+                    label="Claim Documents / Evidence / Reports (Optional)"
+                    documents={getRecordDocuments(editingClaim)}
                     documentName={(editingClaim as any).documentName || (editingClaim as any).document || ''}
                     documentUrl={(editingClaim as any).documentUrl}
                     documentSize={(editingClaim as any).documentSize}
-                    onUpload={({ name, url, size }) =>
+                    onDocumentsChange={(docs) =>
                       setEditingClaim({
                         ...editingClaim,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      } as any)
-                    }
-                    onRemove={() =>
-                      setEditingClaim({
-                        ...editingClaim,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        document: docs[0]?.name || '',
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       } as any)
                     }
                   />
@@ -3152,6 +3329,29 @@ export default function InsuranceRegisterClient() {
                   {selectedClaim.description}
                 </p>
               </div>
+              {getRecordDocuments(selectedClaim).length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs text-muted-foreground uppercase font-medium">
+                    Claim Documents ({getRecordDocuments(selectedClaim).length})
+                  </div>
+                  {getRecordDocuments(selectedClaim).map((doc, idx) => (
+                    <div
+                      key={doc.id || `${doc.name}-${idx}`}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-border/60"
+                      style={{ background: 'var(--surface2)' }}
+                    >
+                      <span className="text-xs text-foreground truncate">{doc.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => openDocumentInNewTab(doc.url || undefined, doc.name || 'Claim Document')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-[11px] font-semibold flex-shrink-0 cursor-pointer"
+                      >
+                        <Eye size={11} /> View
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <div
               className="flex items-center justify-between p-4 border-t border-border"
@@ -3742,6 +3942,169 @@ export default function InsuranceRegisterClient() {
         confirmButtonText={`Delete ${selectedClaimIds.length} Claims`}
         isDeleting={isBulkDeletingClaims}
       />
+
+      {/* Document Viewer Modal */}
+      {viewingDocument && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 samko-modal-overlay"
+          onClick={() => setViewingDocument(null)}
+        >
+          <div
+            className="rounded-2xl border border-border-strong w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl samko-modal-card"
+            style={{ background: 'var(--card)', borderColor: 'var(--border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-start justify-between p-5 border-b border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-amber-500/15 text-amber-400 border border-amber-500/25 flex-shrink-0">
+                  <FileText size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-head font-bold text-base text-foreground">
+                    Insurance Document
+                  </h3>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {viewingDocument.policyNumber || '—'} · {viewingDocument.hotel || '—'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="text-muted-foreground hover:text-foreground text-xl font-bold px-2 py-1 rounded hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 flex flex-col gap-3 flex-1 overflow-y-auto">
+              {(() => {
+                const viewDocs =
+                  viewingDocument.documents && viewingDocument.documents.length > 0
+                    ? viewingDocument.documents
+                    : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                return (
+                  <div
+                    className="p-3.5 rounded-xl border border-border/60 space-y-2"
+                    style={{ background: 'var(--surface2)' }}
+                  >
+                    <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                      Document References / Files ({viewDocs.length})
+                    </div>
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {viewDocs.map((doc, idx) => (
+                        <div
+                          key={doc.id || `${doc.name}-${idx}`}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border/50 bg-surface/60"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-foreground break-words">
+                              {doc.name}
+                            </div>
+                            {doc.size && (
+                              <div className="text-[10px] font-mono text-muted-foreground">
+                                {doc.size}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview({
+                                documents: viewDocs,
+                                initialIndex: idx,
+                                url: doc.url,
+                                name: doc.name || 'Document',
+                                subtitle: `${viewingDocument.policyNumber || 'Policy'} · ${viewingDocument.hotel || ''}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold flex-shrink-0 cursor-pointer"
+                            style={{ background: 'var(--primary)', color: '#000' }}
+                          >
+                            <Eye size={11} /> Open
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+              <div className="grid grid-cols-2 gap-3">
+                <div
+                  className="p-3 rounded-xl border border-border/60"
+                  style={{ background: 'var(--surface2)' }}
+                >
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                    Insurance Type
+                  </div>
+                  <div className="text-xs font-medium text-foreground">
+                    {viewingDocument.insuranceType || '—'}
+                  </div>
+                </div>
+                <div
+                  className="p-3 rounded-xl border border-border/60"
+                  style={{ background: 'var(--surface2)' }}
+                >
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                    Insurer
+                  </div>
+                  <div className="text-xs font-medium text-foreground">
+                    {viewingDocument.insuranceCompany || '—'}
+                  </div>
+                </div>
+              </div>
+              {viewingDocument.notes && (
+                <div
+                  className="p-3 rounded-xl border border-border/60"
+                  style={{ background: 'var(--surface2)' }}
+                >
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+                    Notes / Flags
+                  </div>
+                  <div className="text-xs text-muted-foreground leading-relaxed">
+                    {viewingDocument.notes}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div
+              className="flex items-center justify-end gap-2 p-4 border-t border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-border hover:bg-surface transition-colors cursor-pointer"
+                style={{ background: 'var(--surface)', color: 'var(--text2)' }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const viewDocs =
+                    viewingDocument.documents && viewingDocument.documents.length > 0
+                      ? viewingDocument.documents
+                      : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                  openDocumentPreview({
+                    documents: viewDocs,
+                    initialIndex: 0,
+                    url: viewDocs[0]?.url || viewingDocument.url,
+                    name: viewDocs[0]?.name || viewingDocument.name,
+                    subtitle: `${viewingDocument.policyNumber || 'Policy'} · ${viewingDocument.hotel || ''}`,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-transform active:scale-95"
+                style={{ background: 'var(--primary)', color: '#000' }}
+              >
+                <Eye size={13} /> Open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

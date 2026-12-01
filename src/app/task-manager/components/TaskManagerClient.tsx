@@ -20,7 +20,7 @@ import ConfirmDeleteModal from '@/components/modals/ConfirmDeleteModal';
 import { toast } from 'sonner';
 import { useDeepPageCms } from '@/lib/deepPageCms';
 import CustomDropdown from '@/components/ui/CustomDropdown';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 
 const PRIORITY_FILTERS = ['All', 'urgent', 'high', 'medium', 'low'] as const;
@@ -37,6 +37,7 @@ interface TaskFormValues {
   documentName?: string;
   documentUrl?: string;
   documentSize?: string;
+  documents?: AttachedDocument[];
 }
 
 const PRIORITY_COLOR: Record<TaskPriority, string> = {
@@ -181,6 +182,10 @@ export default function TaskManagerClient() {
       assignee: '',
       category: 'H&S',
       description: '',
+      documentName: '',
+      documentUrl: '',
+      documentSize: '',
+      documents: [],
     },
   });
 
@@ -768,6 +773,7 @@ export default function TaskManagerClient() {
                                 <DocumentTableCell
                                   documentName={(task as any).documentName || (task as any).document || (task as any).proofDocument}
                                   documentUrl={(task as any).documentUrl}
+                                  documents={getRecordDocuments(task)}
                                 />
                               </td>
                             );
@@ -974,17 +980,16 @@ export default function TaskManagerClient() {
 
             <div>
               <DocumentUploadField
-                label="Attach Document / Photo / Proof (Optional)"
+                label="Attach Documents / Photos / Proof (Optional)"
+                documents={watch('documents') || []}
                 documentName={watch('documentName')}
-                onUpload={({ name, url, size }) => {
-                  setValue('documentName', name);
-                  setValue('documentUrl', url);
-                  setValue('documentSize', size || '');
-                }}
-                onRemove={() => {
-                  setValue('documentName', '');
-                  setValue('documentUrl', '');
-                  setValue('documentSize', '');
+                documentUrl={watch('documentUrl')}
+                documentSize={watch('documentSize')}
+                onDocumentsChange={(docs) => {
+                  setValue('documents', docs);
+                  setValue('documentName', docs[0]?.name || '');
+                  setValue('documentUrl', docs[0]?.url || '');
+                  setValue('documentSize', docs[0]?.size || '');
                 }}
               />
             </div>

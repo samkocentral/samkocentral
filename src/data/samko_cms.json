@@ -770,123 +770,130 @@
     ],
     "columns": [
       {
-        "order": 1,
-        "label": "Compliance ID",
-        "originalLabel": "ID",
-        "visible": true,
-        "id": "id"
-      },
-      {
         "id": "name",
+        "label": "Compliance Name",
+        "originalLabel": "Compliance Name",
         "visible": true,
-        "label": "Compliance Item",
-        "order": 2,
-        "originalLabel": "Name"
-      },
-      {
-        "id": "category",
-        "order": 3,
-        "label": "Category",
-        "originalLabel": "Category",
-        "visible": true
+        "order": 1
       },
       {
         "id": "checkType",
-        "label": "Check Type",
-        "originalLabel": "Check Type",
+        "label": "Type",
+        "originalLabel": "Type",
+        "visible": true,
+        "order": 2
+      },
+      {
+        "id": "category",
+        "label": "Category",
+        "originalLabel": "Category",
+        "visible": true,
+        "order": 3
+      },
+      {
+        "id": "property",
+        "label": "Property",
+        "originalLabel": "Property",
         "visible": true,
         "order": 4
       },
       {
-        "originalLabel": "Property",
-        "id": "property",
+        "id": "department",
+        "label": "Department",
+        "originalLabel": "Department",
         "visible": true,
-        "order": 5,
-        "label": "Property"
+        "order": 5
       },
       {
-        "id": "standard",
-        "label": "Standard",
-        "originalLabel": "Standard",
+        "id": "area",
+        "label": "Area / Location",
+        "originalLabel": "Area / Location",
         "visible": true,
         "order": 6
       },
       {
+        "id": "standard",
+        "label": "Regulatory Authority",
+        "originalLabel": "Regulatory Authority",
         "visible": true,
-        "originalLabel": "Department",
-        "label": "Department",
-        "order": 7,
-        "id": "department"
+        "order": 7
       },
       {
-        "id": "contractor",
-        "label": "Contractor",
-        "originalLabel": "Contractor",
+        "id": "certificateRef",
+        "label": "Certificate Number",
+        "originalLabel": "Certificate Number",
         "visible": true,
         "order": 8
       },
       {
+        "id": "lastInspection",
+        "label": "Issue Date",
+        "originalLabel": "Issue Date",
         "visible": true,
-        "originalLabel": "Expiry Date",
-        "order": 9,
-        "label": "Expiry Date",
-        "id": "expiryDate"
+        "order": 9
       },
       {
-        "id": "frequency",
-        "label": "Frequency",
-        "originalLabel": "Frequency",
+        "id": "expiryDate",
+        "label": "Expiry Date",
+        "originalLabel": "Expiry Date",
         "visible": true,
         "order": 10
       },
       {
-        "originalLabel": "Responsible",
-        "visible": true,
         "id": "responsiblePerson",
-        "order": 11,
-        "label": "Responsible"
+        "label": "Responsible Person",
+        "originalLabel": "Responsible Person",
+        "visible": true,
+        "order": 11
       },
       {
-        "id": "lastInspection",
-        "label": "Last Inspection",
-        "originalLabel": "Last Inspection",
+        "id": "riskRating",
+        "label": "Risk Rating",
+        "originalLabel": "Risk Rating",
         "visible": true,
         "order": 12
       },
       {
-        "originalLabel": "Risk",
-        "label": "Risk Rating",
-        "order": 13,
-        "id": "riskRating",
-        "visible": true
-      },
-      {
-        "order": 14,
-        "label": "Status",
         "id": "status",
+        "label": "Initial Status",
+        "originalLabel": "Initial Status",
         "visible": true,
-        "originalLabel": "Status"
+        "order": 13
       },
       {
-        "id": "certificateRef",
-        "label": "Certificate Ref",
-        "originalLabel": "Certificate Ref",
+        "id": "notes",
+        "label": "Notes",
+        "originalLabel": "Notes",
         "visible": true,
-        "order": 15
+        "order": 14
       },
       {
         "id": "document",
         "label": "Document",
         "originalLabel": "Document",
         "visible": true,
+        "order": 15
+      },
+      {
+        "id": "contractor",
+        "label": "Contractor",
+        "originalLabel": "Contractor",
+        "visible": true,
         "order": 16
       },
       {
+        "id": "frequency",
+        "label": "Frequency",
+        "originalLabel": "Frequency",
         "visible": true,
-        "originalLabel": "Actions",
+        "order": 17
+      },
+      {
         "id": "actions",
-        "order": 17,
-        "label": "Actions"
+        "label": "Actions",
+        "originalLabel": "Actions",
+        "visible": true,
+        "order": 18
       }
     ],
     "items": [
@@ -10328,88 +10335,158 @@
     ],
     "columns": [
       {
-        "originalLabel": "ID",
-        "label": "Contract ID",
-        "order": 1,
-        "id": "contractId",
-        "visible": true
+        "id": "supplierName",
+        "label": "Supplier Name",
+        "originalLabel": "Supplier Name",
+        "visible": true,
+        "order": 1
       },
       {
         "id": "contractName",
+        "label": "Contract Name",
+        "originalLabel": "Contract Name",
         "visible": true,
-        "originalLabel": "Contract",
-        "order": 2,
-        "label": "Agreement Title"
-      },
-      {
-        "visible": true,
-        "label": "Supplier Name",
-        "order": 3,
-        "originalLabel": "Supplier",
-        "id": "supplierName"
+        "order": 2
       },
       {
         "id": "category",
-        "order": 4,
-        "label": "Category",
+        "label": "Contract Category",
+        "originalLabel": "Contract Category",
         "visible": true,
-        "originalLabel": "Category"
+        "order": 3
       },
       {
-        "label": "Property Site",
-        "order": 5,
         "id": "hotel",
-        "originalLabel": "Property",
-        "visible": true
-      },
-      {
+        "label": "Property / Hotel Site",
+        "originalLabel": "Property / Hotel Site",
         "visible": true,
-        "id": "contractValue",
-        "originalLabel": "Value",
-        "order": 6,
-        "label": "Annual Value"
+        "order": 4
       },
       {
+        "id": "department",
+        "label": "Department",
+        "originalLabel": "Department",
         "visible": true,
-        "id": "monthlyCost",
-        "order": 7,
-        "label": "Monthly Cost",
-        "originalLabel": "Monthly"
+        "order": 5
       },
       {
-        "order": 8,
-        "label": "Term End Date",
+        "id": "startDate",
+        "label": "Start Date",
+        "originalLabel": "Start Date",
+        "visible": true,
+        "order": 6
+      },
+      {
+        "id": "endDate",
+        "label": "End Date",
         "originalLabel": "End Date",
         "visible": true,
-        "id": "endDate"
+        "order": 7
       },
       {
+        "id": "renewalDate",
+        "label": "Renewal Date",
+        "originalLabel": "Renewal Date",
         "visible": true,
+        "order": 8
+      },
+      {
         "id": "noticePeriod",
         "label": "Notice Period",
-        "order": 9,
-        "originalLabel": "Notice"
+        "originalLabel": "Notice Period",
+        "visible": true,
+        "order": 9
+      },
+      {
+        "id": "contractValue",
+        "label": "Contract Value (£)",
+        "originalLabel": "Contract Value (£)",
+        "visible": true,
+        "order": 10
+      },
+      {
+        "id": "monthlyCost",
+        "label": "Monthly Cost (£)",
+        "originalLabel": "Monthly Cost (£)",
+        "visible": true,
+        "order": 11
+      },
+      {
+        "id": "paymentFrequency",
+        "label": "Payment Frequency",
+        "originalLabel": "Payment Frequency",
+        "visible": true,
+        "order": 12
+      },
+      {
+        "id": "contractOwner",
+        "label": "Contract Owner",
+        "originalLabel": "Contract Owner",
+        "visible": true,
+        "order": 13
+      },
+      {
+        "id": "supplierContact",
+        "label": "Supplier Contact",
+        "originalLabel": "Supplier Contact",
+        "visible": true,
+        "order": 14
+      },
+      {
+        "id": "phone",
+        "label": "Phone",
+        "originalLabel": "Phone",
+        "visible": true,
+        "order": 15
+      },
+      {
+        "id": "email",
+        "label": "Email",
+        "originalLabel": "Email",
+        "visible": true,
+        "order": 16
+      },
+      {
+        "id": "autoRenew",
+        "label": "Auto Renew",
+        "originalLabel": "Auto Renew",
+        "visible": true,
+        "order": 17
       },
       {
         "id": "status",
-        "originalLabel": "Status",
+        "label": "Contract Status",
+        "originalLabel": "Contract Status",
         "visible": true,
-        "order": 10,
-        "label": "Status"
+        "order": 18
+      },
+      {
+        "id": "sla",
+        "label": "SLA Terms",
+        "originalLabel": "SLA Terms",
+        "visible": true,
+        "order": 19
+      },
+      {
+        "id": "notes",
+        "label": "Notes",
+        "originalLabel": "Notes",
+        "visible": true,
+        "order": 20
       },
       {
         "id": "document",
         "label": "Document",
         "originalLabel": "Document",
         "visible": true,
-        "order": 11
+        "order": 21
       },
       {
-        "originalLabel": "Actions",
         "id": "actions",
+        "label": "Actions",
+        "originalLabel": "Actions",
         "visible": true,
-        "order": 12,
-        "label": "Actions"
+        "order": 22
       }
     ],
     "items": [
@@ -10571,65 +10648,107 @@
       {
         "id": "policyNumber",
         "label": "Policy Number",
-        "order": 1,
-        "originalLabel": "Policy No.",
-        "visible": true
+        "originalLabel": "Policy Number",
+        "visible": true,
+        "order": 1
       },
       {
         "id": "insuranceType",
-        "originalLabel": "Type",
         "label": "Insurance Type",
-        "order": 2,
-        "visible": true
+        "originalLabel": "Insurance Type",
+        "visible": true,
+        "order": 2
       },
       {
         "id": "insuranceCompany",
-        "order": 3,
-        "label": "Underwriter / Insurer",
-        "originalLabel": "Insurer",
-        "visible": true
+        "label": "Insurance Company",
+        "originalLabel": "Insurance Company",
+        "visible": true,
+        "order": 3
       },
       {
-        "originalLabel": "Property",
-        "label": "Property Site",
-        "order": 4,
+        "id": "broker",
+        "label": "Broker",
+        "originalLabel": "Broker",
+        "visible": true,
+        "order": 4
+      },
+      {
         "id": "hotel",
-        "visible": true
+        "label": "Property",
+        "originalLabel": "Property",
+        "visible": true,
+        "order": 5
       },
       {
-        "originalLabel": "Coverage",
         "id": "coverageAmount",
-        "order": 5,
-        "label": "Coverage Amount",
-        "visible": true
+        "label": "Coverage Amount (£)",
+        "originalLabel": "Coverage Amount (£)",
+        "visible": true,
+        "order": 6
       },
       {
         "id": "annualPremium",
-        "label": "Annual Premium",
-        "order": 6,
+        "label": "Annual Premium (£)",
+        "originalLabel": "Annual Premium (£)",
         "visible": true,
-        "originalLabel": "Premium"
+        "order": 7
       },
       {
+        "id": "excessAmount",
+        "label": "Excess Amount (£)",
+        "originalLabel": "Excess Amount (£)",
+        "visible": true,
+        "order": 8
+      },
+      {
+        "id": "startDate",
+        "label": "Start Date",
+        "originalLabel": "Start Date",
+        "visible": true,
+        "order": 9
+      },
+      {
+        "id": "expiryDate",
+        "label": "Expiry Date",
         "originalLabel": "Expiry Date",
         "visible": true,
-        "label": "Expiry Date",
-        "order": 7,
-        "id": "expiryDate"
+        "order": 10
       },
       {
+        "id": "responsibleManager",
+        "label": "Responsible Manager",
+        "originalLabel": "Responsible Manager",
+        "visible": true,
+        "order": 11
+      },
+      {
+        "id": "status",
+        "label": "Status",
         "originalLabel": "Status",
         "visible": true,
-        "label": "Policy Status",
-        "order": 8,
-        "id": "status"
+        "order": 12
+      },
+      {
+        "id": "notes",
+        "label": "Notes / Flags",
+        "originalLabel": "Notes / Flags",
+        "visible": true,
+        "order": 13
       },
       {
         "id": "document",
         "label": "Document",
         "originalLabel": "Document",
         "visible": true,
-        "order": 9
+        "order": 14
+      },
+      {
+        "id": "actions",
+        "label": "Actions",
+        "originalLabel": "Actions",
+        "visible": true,
+        "order": 15
       }
     ],
     "items": [
@@ -10781,73 +10900,122 @@
     "columns": [
       {
         "id": "property",
-        "label": "Property / Site",
-        "order": 1,
+        "label": "Property",
+        "originalLabel": "Property",
         "visible": true,
-        "originalLabel": "Property"
+        "order": 1
       },
       {
+        "id": "utilityType",
+        "label": "Utility Type",
         "originalLabel": "Utility Type",
         "visible": true,
-        "order": 2,
-        "label": "Utility Type",
-        "id": "utilityType"
+        "order": 2
       },
       {
         "id": "supplier",
         "label": "Supplier",
-        "order": 3,
         "originalLabel": "Supplier",
-        "visible": true
+        "visible": true,
+        "order": 3
       },
       {
-        "visible": true,
         "id": "accountNumber",
-        "originalLabel": "Account Number",
         "label": "Account Number",
+        "originalLabel": "Account Number",
+        "visible": true,
         "order": 4
       },
       {
-        "order": 5,
-        "label": "Meter Reference",
         "id": "meterReference",
-        "originalLabel": "Meter Reference",
-        "visible": true
+        "label": "Meter Reference / MPAN / MPRN",
+        "originalLabel": "Meter Reference / MPAN / MPRN",
+        "visible": true,
+        "order": 5
       },
       {
-        "originalLabel": "Contract End",
+        "id": "contractStart",
+        "label": "Contract Start",
+        "originalLabel": "Contract Start",
         "visible": true,
-        "id": "contractEnd",
-        "label": "Contract End",
         "order": 6
       },
       {
+        "id": "contractEnd",
+        "label": "Contract End",
+        "originalLabel": "Contract End",
         "visible": true,
-        "originalLabel": "Annual Cost",
-        "label": "Annual Cost",
-        "order": 7,
-        "id": "annualCost"
+        "order": 7
       },
       {
-        "order": 8,
-        "label": "Status",
+        "id": "annualCost",
+        "label": "Annual Cost (£)",
+        "originalLabel": "Annual Cost (£)",
+        "visible": true,
+        "order": 8
+      },
+      {
+        "id": "monthlyCost",
+        "label": "Monthly Cost (£)",
+        "originalLabel": "Monthly Cost (£)",
+        "visible": true,
+        "order": 9
+      },
+      {
+        "id": "tariffRate",
+        "label": "Tariff / Rate",
+        "originalLabel": "Tariff / Rate",
+        "visible": true,
+        "order": 10
+      },
+      {
+        "id": "portalLogin",
+        "label": "Portal Login",
+        "originalLabel": "Portal Login",
+        "visible": true,
+        "order": 11
+      },
+      {
+        "id": "supplierPhone",
+        "label": "Supplier Phone",
+        "originalLabel": "Supplier Phone",
+        "visible": true,
+        "order": 12
+      },
+      {
+        "id": "supplierEmail",
+        "label": "Supplier Email",
+        "originalLabel": "Supplier Email",
+        "visible": true,
+        "order": 13
+      },
+      {
         "id": "status",
+        "label": "Status",
         "originalLabel": "Status",
-        "visible": true
+        "visible": true,
+        "order": 14
+      },
+      {
+        "id": "notes",
+        "label": "Notes / Flags",
+        "originalLabel": "Notes / Flags",
+        "visible": true,
+        "order": 15
       },
       {
         "id": "document",
         "label": "Document",
         "originalLabel": "Document",
         "visible": true,
-        "order": 9
+        "order": 16
       },
       {
-        "originalLabel": "Actions",
-        "visible": true,
         "id": "actions",
         "label": "Actions",
-        "order": 10
+        "originalLabel": "Actions",
+        "visible": true,
+        "order": 17
       }
     ],
     "items": [

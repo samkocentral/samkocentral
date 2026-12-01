@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Trash2, Loader2, X } from 'lucide-react';
 
 export interface ConfirmDeleteModalProps {
@@ -30,9 +31,9 @@ export default function ConfirmDeleteModal({
 }: ConfirmDeleteModalProps) {
   if (!isOpen) return null;
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[140] flex items-center justify-center p-4 animate-in fade-in duration-150"
       style={{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)' }}
       onClick={onClose}
     >
@@ -115,4 +116,9 @@ export default function ConfirmDeleteModal({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }

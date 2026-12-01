@@ -171,9 +171,9 @@ export const COMPLIANCE: ComplianceItem[] = COMPLIANCE_MASTER_ITEMS.map((c) => (
   category: c.category,
   dueDate: c.expiryDate || c.dueDate || '',
   status: c.status === 'overdue' ? 'critical' : c.status === 'expiring-soon' ? 'warning' : 'ok',
-  assignee: c.responsiblePerson,
+  assignee: c.responsiblePerson || '',
   lastReviewed: c.lastInspection || c.issueDate || '',
-  notes: c.notes,
+  notes: c.notes || '',
   complianceType: c.complianceType,
   section: c.section,
   portal: c.portal,
@@ -249,8 +249,10 @@ export function daysUntil(dateStr: string): number {
   return Math.ceil((target.getTime() - ref.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-export function formatDateGB(dateStr: string): string {
+export function formatDateGB(dateStr?: string | null): string {
+  if (!dateStr) return '—';
   const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '—';
   const day = String(d.getUTCDate()).padStart(2, '0');
   const month = d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
   const year = d.getUTCFullYear();

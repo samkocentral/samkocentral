@@ -27,7 +27,7 @@ import { useDeepPageCms } from '@/lib/deepPageCms';
 import LoadingPagination from '@/components/ui/LoadingPagination';
 import { useLoadingPagination } from '@/hooks/useLoadingPagination';
 import CustomDropdown from '@/components/ui/CustomDropdown';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 
 type TabId = 'pending' | 'in-progress' | 'completed';
@@ -176,6 +176,7 @@ export default function InspectionsClient() {
     documentName: '',
     documentUrl: '',
     documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
   const fetchData = useCallback(async () => {
@@ -361,6 +362,14 @@ export default function InspectionsClient() {
       const res = await api.maintenance.create(payload);
       const created = res.data || payload;
       setMaintenanceRecords((prev) => [created, ...prev]);
+      setNewForm((prev) => ({
+        ...prev,
+        notes: '',
+        documentName: '',
+        documentUrl: '',
+        documentSize: '',
+        documents: [],
+      }));
       setShowNewModal(false);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
@@ -698,6 +707,7 @@ export default function InspectionsClient() {
                             <DocumentTableCell
                               documentName={(insp as any).documentName || (insp as any).document || (insp as any).reportDocument}
                               documentUrl={(insp as any).documentUrl}
+                              documents={getRecordDocuments(insp)}
                             />
                           </td>
                         );
@@ -1017,22 +1027,18 @@ export default function InspectionsClient() {
                 </div>
                 <div>
                   <DocumentUploadField
-                    label="Attach Inspection Report / Certificate (Optional)"
+                    label="Attach Inspection Reports / Certificates (Optional)"
+                    documents={newForm.documents}
                     documentName={newForm.documentName}
-                    onUpload={({ name, url, size }) =>
+                    documentUrl={newForm.documentUrl}
+                    documentSize={newForm.documentSize}
+                    onDocumentsChange={(docs) =>
                       setNewForm({
                         ...newForm,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      })
-                    }
-                    onRemove={() =>
-                      setNewForm({
-                        ...newForm,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       })
                     }
                   />

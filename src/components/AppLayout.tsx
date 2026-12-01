@@ -6,6 +6,7 @@ import Sidebar from './Sidebar';
 import { useAuth } from '@/lib/authContext';
 import { Eye, LogOut, Loader2, Bot } from 'lucide-react';
 import LoginPageClient from '@/app/login/components/LoginPageClient';
+import DocumentPreviewModal from '@/components/ui/DocumentPreviewModal';
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -128,6 +129,7 @@ export default function AppLayout({ children, currentPath }: AppLayoutProps) {
         {/* Main Content Area: dynamically fills remaining viewport space */}
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">{children}</div>
       </div>
+      <DocumentPreviewModal />
     </div>
   );
 }

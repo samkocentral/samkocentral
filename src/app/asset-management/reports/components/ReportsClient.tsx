@@ -49,6 +49,7 @@ import PageCMSEditButton from '@/components/cms/PageCMSEditButton';
 import { useDeepPageCms } from '@/lib/deepPageCms';
 import { useAuth } from '@/lib/authContext';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
+import { getRecordDocuments } from '@/components/ui/DocumentUploadField';
 
 const stats = getAssetStats();
 
@@ -1211,18 +1212,168 @@ function MaintenanceReport() {
   );
 }
 
-function InsuranceReport() {
+const CHART_PALETTE = ['#e8c97a', '#60a5fa', '#3dd68c', '#f59e0b', '#a78bfa', '#f97316', '#f43f5e', '#2dd4bf'];
+
+interface LiveReportsData {
+  insurance: any[];
+  contracts: any[];
+  compliance: any[];
+  utilities: any[];
+  claims: any[];
+}
+
+function normalizeLiveInsurancePolicy(p: any) {
+  return {
+    ...p,
+    policyNumber: p.policyNumber || '—',
+    hotel: p.hotel || p.property || p.site || 'Portfolio',
+    type: p.insuranceType || p.type || 'Insurance',
+    company: p.insuranceCompany || p.company || p.insurer || '—',
+    premium: Number(p.annualPremium ?? p.premium) || 0,
+    coverage: Number(p.coverageAmount ?? p.coverage) || 0,
+    expiry: p.expiryDate || p.expiry || '—',
+    status: p.status || 'active',
+  };
+}
+
+function normalizeLiveContract(c: any) {
+  return {
+    ...c,
+    hotel: c.hotel || c.property || c.site || 'Portfolio',
+    supplier: c.supplierName || c.supplier || '—',
+    category: c.category || c.contractCategory || 'General',
+    value: Number(c.contractValue ?? c.value) || 0,
+    endDate: c.endDate || '—',
+    status: c.status || 'active',
+  };
+}
+
+function normalizeLiveComplianceItem(c: any) {
+  return {
+    ...c,
+    hotel: c.hotel || c.property || c.site || 'Portfolio',
+    name: c.name || c.item || c.title || c.category || 'Compliance Item',
+    category: c.category || c.type || 'Compliance',
+    risk: (c.riskRating || c.risk || 'medium').toLowerCase(),
+    expiry: c.expiryDate || c.dueDate || c.expiry || '—',
+    status: (c.status || 'compliant').toLowerCase(),
+  };
+}
+
+function normalizeLiveUtilityAccount(u: any) {
+  const rawType = String(u.utilityType || u.type || 'Electricity');
+  const utilityType = rawType.toLowerCase().includes('energy') ? 'Electricity' : rawType;
+  return {
+    ...u,
+    property: u.property || u.hotel || u.site || 'Portfolio',
+    utilityType,
+    supplier: u.supplier || u.provider || '—',
+    accountNumber: u.accountNumber || '—',
+    meterReference: u.meterReference || '—',
+    contractEnd: u.contractEnd || '—',
+    annualCost: Number(u.annualCost) || 0,
+    monthlyCost: Number(u.monthlyCost) || 0,
+    tariffRate: u.tariffRate || '—',
+    status: (u.status || 'active').toLowerCase(),
+    flags: Array.isArray(u.flags) ? u.flags : [],
+  };
+}
+
+function matchesPortalFilter(item: any, portalParam: string): boolean {
+  if (!portalParam) return true;
+  const p = String(item?.portal || item?.complianceType || item?.section || '').toLowerCase();
+  if (portalParam === 'opco') return p === 'opco' || !p;
+  if (portalParam === 'propco') return p === 'propco';
+  return true;
+}
+
+function useLiveReportsData(): LiveReportsData {
+  const searchParams = useSearchParams();
+  const portalParam = (searchParams?.get('portal') || '').toLowerCase();
+  const [data, setData] = useState<LiveReportsData>({
+    insurance: [],
+    contracts: [],
+    compliance: [],
+    utilities: [],
+    claims: [],
+  });
+
+  useEffect(() => {
+    const fetchAll = async () => {
+      const [insRes, conRes, compRes, utilRes, clmRes] = await Promise.allSettled([
+        api.insurance.getAll(),
+        api.contracts.getAll(),
+        api.compliance.getAll(),
+        api.utilities.getAll(),
+        api.claims.getAll(),
+      ]);
+
+      setData({
+        insurance:
+          insRes.status === 'fulfilled' && insRes.value.success && Array.isArray(insRes.value.data)
+            ? insRes.value.data.filter((x) => matchesPortalFilter(x, portalParam)).map(normalizeLiveInsurancePolicy)
+            : INSURANCE_POLICIES,
+        contracts:
+          conRes.status === 'fulfilled' && conRes.value.success && Array.isArray(conRes.value.data)
+            ? conRes.value.data.filter((x) => matchesPortalFilter(x, portalParam)).map(normalizeLiveContract)
+            : CONTRACT_DATA,
+        compliance:
+          compRes.status === 'fulfilled' && compRes.value.success && Array.isArray(compRes.value.data)
+            ? compRes.value.data.filter((x) => matchesPortalFilter(x, portalParam)).map(normalizeLiveComplianceItem)
+            : COMPLIANCE_DATA,
+        utilities:
+          utilRes.status === 'fulfilled' && utilRes.value.success && Array.isArray(utilRes.value.data)
+            ? utilRes.value.data.filter((x) => matchesPortalFilter(x, portalParam)).map(normalizeLiveUtilityAccount)
+            : UTILITIES_DATA,
+        claims:
+          clmRes.status === 'fulfilled' && clmRes.value.success && Array.isArray(clmRes.value.data)
+            ? clmRes.value.data
+            : [],
+      });
+    };
+
+    fetchAll();
+    window.addEventListener('samko:data-changed', fetchAll);
+    return () => window.removeEventListener('samko:data-changed', fetchAll);
+  }, [portalParam]);
+
+  return data;
+}
+
+function InsuranceReport({ liveData }: { liveData: LiveReportsData }) {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
   const accessiblePolicies = useMemo(() => {
-    return INSURANCE_POLICIES.filter((p) => isPropertyAccessible(p.hotel));
-  }, [isPropertyAccessible]);
+    const src = liveData.insurance.length > 0 ? liveData.insurance : INSURANCE_POLICIES;
+    return src.filter((p) => isPropertyAccessible(p.hotel));
+  }, [liveData.insurance, isPropertyAccessible]);
+
   const accessibleInsuranceByHotel = useMemo(() => {
-    return insuranceByHotel.filter((h) => isPropertyAccessible(h.fullName));
-  }, [isPropertyAccessible]);
+    const hotels = Array.from(new Set(accessiblePolicies.map((p) => p.hotel)));
+    return hotels.map((h) => ({
+      name: h.split(' ').slice(0, 2).join(' '),
+      fullName: h,
+      policies: accessiblePolicies.filter((p) => p.hotel === h).length,
+      premium: accessiblePolicies.filter((p) => p.hotel === h).reduce((s, p) => s + (Number(p.premium) || 0), 0),
+    }));
+  }, [accessiblePolicies]);
+
+  const liveInsuranceByType = useMemo(() => {
+    const counts = new Map<string, number>();
+    accessiblePolicies.forEach((p) => {
+      const t = p.type || 'Other';
+      counts.set(t, (counts.get(t) || 0) + 1);
+    });
+    return Array.from(counts.entries()).map(([name, value], idx) => ({
+      name,
+      value,
+      color: CHART_PALETTE[idx % CHART_PALETTE.length],
+    }));
+  }, [accessiblePolicies]);
+
   const scopedActivePolicies = accessiblePolicies.filter((p) => p.status === 'active').length;
   const scopedExpiringSoon = accessiblePolicies.filter((p) => p.status === 'expiring-soon').length;
-  const scopedTotalPremium = accessiblePolicies.reduce((s, p) => s + p.premium, 0);
+  const scopedTotalPremium = accessiblePolicies.reduce((s, p) => s + (Number(p.premium) || 0), 0);
 
   return (
     <div className="flex flex-col h-full">
@@ -1295,6 +1446,7 @@ function InsuranceReport() {
                   <thead style={{ background: 'var(--surface2)' }}>
                     <tr>
                       {[
+                        'Policy Number',
                         'Hotel',
                         'Insurance Type',
                         'Company',
@@ -1302,6 +1454,7 @@ function InsuranceReport() {
                         'Coverage',
                         'Expiry',
                         'Status',
+                        'Document',
                       ].map((h) => (
                         <th
                           key={h}
@@ -1320,15 +1473,25 @@ function InsuranceReport() {
                           : pol.status === 'expiring-soon'
                             ? '#f59e0b'
                             : '#f43f5e';
+                      const covNum = Number(pol.coverage) || 0;
+                      const covStr =
+                        covNum >= 1000000
+                          ? `£${(covNum / 1000000).toFixed(1).replace(/\.0$/, '')}M`
+                          : covNum > 0
+                            ? `£${covNum.toLocaleString()}`
+                            : '—';
                       return (
                         <tr
-                          key={i}
+                          key={pol.id || i}
                           className="border-b border-border"
                           onMouseEnter={(e) =>
                             (e.currentTarget.style.background = 'var(--surface2)')
                           }
                           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                         >
+                          <td className="px-4 py-3 text-xs font-mono font-semibold whitespace-nowrap">
+                            {(pol as any).policyNumber || '—'}
+                          </td>
                           <td className="px-4 py-3 text-xs text-muted-foreground">
                             {pol.hotel.split(' ').slice(0, 2).join(' ')}
                           </td>
@@ -1338,10 +1501,10 @@ function InsuranceReport() {
                             className="px-4 py-3 text-sm font-semibold"
                             style={{ color: 'var(--primary)' }}
                           >
-                            £{pol.premium.toLocaleString()}
+                            £{Number(pol.premium || 0).toLocaleString()}
                           </td>
                           <td className="px-4 py-3 text-xs">
-                            £{(pol.coverage / 1000000).toFixed(0)}M
+                            {covStr}
                           </td>
                           <td className="px-4 py-3 text-xs">{pol.expiry}</td>
                           <td className="px-4 py-3">
@@ -1351,6 +1514,13 @@ function InsuranceReport() {
                             >
                               {(pol.status || 'Active').replace('-', ' ')}
                             </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <DocumentTableCell
+                              documentName={(pol as any).documentName || (pol as any).document}
+                              documentUrl={(pol as any).documentUrl}
+                              documents={getRecordDocuments(pol)}
+                            />
                           </td>
                         </tr>
                       );
@@ -1388,7 +1558,7 @@ function InsuranceReport() {
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
                   <Pie
-                    data={insuranceByType}
+                    data={liveInsuranceByType}
                     cx="50%"
                     cy="50%"
                     innerRadius={55}
@@ -1396,7 +1566,7 @@ function InsuranceReport() {
                     paddingAngle={3}
                     dataKey="value"
                   >
-                    {insuranceByType.map((entry, i) => (
+                    {liveInsuranceByType.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
                     ))}
                   </Pie>
@@ -1412,7 +1582,7 @@ function InsuranceReport() {
               <div className="font-head font-bold text-sm mb-4">Annual Premium by Hotel</div>
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart
-                  data={insuranceByHotel}
+                  data={accessibleInsuranceByHotel}
                   margin={{ top: 0, right: 0, left: -10, bottom: 0 }}
                 >
                   <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--text2)' }} />
@@ -1435,26 +1605,51 @@ function InsuranceReport() {
             </div>
           </div>
         )}
-        {activeSection === 'export' && <ExportSection items={INSURANCE_EXPORT} />}
+        {activeSection === 'export' && <ExportSection items={INSURANCE_EXPORT} liveData={liveData} />}
       </div>
     </div>
   );
 }
 
-function ContractReport() {
+function ContractReport({ liveData }: { liveData: LiveReportsData }) {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
   const accessibleContracts = useMemo(() => {
-    return CONTRACT_DATA.filter((c) => isPropertyAccessible(c.hotel));
-  }, [isPropertyAccessible]);
+    const src = liveData.contracts.length > 0 ? liveData.contracts : CONTRACT_DATA;
+    return src.filter((c) => isPropertyAccessible(c.hotel));
+  }, [liveData.contracts, isPropertyAccessible]);
+
   const accessibleContractsByHotel = useMemo(() => {
-    return contractsByHotel.filter((h) => isPropertyAccessible(h.fullName));
-  }, [isPropertyAccessible]);
+    const hotels = Array.from(new Set(accessibleContracts.map((c) => c.hotel)));
+    return hotels.map((h) => ({
+      name: h.split(' ').slice(0, 2).join(' '),
+      fullName: h,
+      contracts: accessibleContracts.filter((c) => c.hotel === h).length,
+      value: accessibleContracts.filter((c) => c.hotel === h).reduce((s, c) => s + (Number(c.value) || 0), 0),
+    }));
+  }, [accessibleContracts]);
+
+  const liveContractsByCategory = useMemo(() => {
+    const counts = new Map<string, number>();
+    accessibleContracts.forEach((c) => {
+      const cat = c.category || 'General';
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([name, value], idx) => ({
+        name,
+        value,
+        color: CHART_PALETTE[idx % CHART_PALETTE.length],
+      }));
+  }, [accessibleContracts]);
+
   const scopedActiveContracts = accessibleContracts.filter((c) => c.status === 'active').length;
   const scopedExpiringContracts = accessibleContracts.filter(
     (c) => c.status === 'expiring-soon'
   ).length;
-  const scopedTotalContractValue = accessibleContracts.reduce((s, c) => s + c.value, 0);
+  const scopedTotalContractValue = accessibleContracts.reduce((s, c) => s + (Number(c.value) || 0), 0);
 
   return (
     <div className="flex flex-col h-full">
@@ -1589,6 +1784,7 @@ function ContractReport() {
                             <DocumentTableCell
                               documentName={docName}
                               documentUrl={docUrl}
+                              documents={getRecordDocuments(con)}
                             />
                           </td>
                         </tr>
@@ -1610,7 +1806,7 @@ function ContractReport() {
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
                   <Pie
-                    data={contractsByCategory}
+                    data={liveContractsByCategory}
                     cx="50%"
                     cy="50%"
                     innerRadius={55}
@@ -1618,7 +1814,7 @@ function ContractReport() {
                     paddingAngle={3}
                     dataKey="value"
                   >
-                    {contractsByCategory.map((entry, i) => (
+                    {liveContractsByCategory.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
                     ))}
                   </Pie>
@@ -1669,27 +1865,54 @@ function ContractReport() {
             </div>
           </div>
         )}
-        {activeSection === 'export' && <ExportSection items={CONTRACT_EXPORT} />}
+        {activeSection === 'export' && <ExportSection items={CONTRACT_EXPORT} liveData={liveData} />}
       </div>
     </div>
   );
 }
 
-function ComplianceReport() {
+function ComplianceReport({ liveData }: { liveData: LiveReportsData }) {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
   const accessibleCompliance = useMemo(() => {
-    return COMPLIANCE_DATA.filter((c) => isPropertyAccessible(c.hotel));
-  }, [isPropertyAccessible]);
+    const src = liveData.compliance.length > 0 ? liveData.compliance : COMPLIANCE_DATA;
+    return src.filter((c) => isPropertyAccessible(c.hotel));
+  }, [liveData.compliance, isPropertyAccessible]);
+
   const accessibleComplianceByHotel = useMemo(() => {
-    return complianceByHotel.filter((h) => isPropertyAccessible(h.fullName));
-  }, [isPropertyAccessible]);
+    const hotels = Array.from(new Set(accessibleCompliance.map((c) => c.hotel)));
+    return hotels.map((h) => ({
+      name: h.split(' ').slice(0, 2).join(' '),
+      fullName: h,
+      total: accessibleCompliance.filter((c) => c.hotel === h).length,
+      compliant: accessibleCompliance.filter((c) => c.hotel === h && c.status === 'compliant').length,
+      overdue: accessibleCompliance.filter((c) => c.hotel === h && c.status === 'overdue').length,
+    }));
+  }, [accessibleCompliance]);
+
   const scopedTotalCompliance = accessibleCompliance.length;
   const scopedCompliantCount = accessibleCompliance.filter((c) => c.status === 'compliant').length;
   const scopedOverdueCompliance = accessibleCompliance.filter((c) => c.status === 'overdue').length;
   const scopedExpiringSoonCompliance = accessibleCompliance.filter(
     (c) => c.status === 'expiring-soon'
   ).length;
+  const scopedPendingCompliance = accessibleCompliance.filter(
+    (c) => c.status === 'pending' || c.status === 'no-date'
+  ).length;
+
+  const liveComplianceByStatus = useMemo(() => [
+    { name: 'Compliant', value: scopedCompliantCount, color: '#3dd68c' },
+    { name: 'Expiring Soon', value: scopedExpiringSoonCompliance, color: '#f59e0b' },
+    { name: 'Overdue', value: scopedOverdueCompliance, color: '#f43f5e' },
+    { name: 'Pending / No Date', value: scopedPendingCompliance, color: '#94a3b8' },
+  ].filter((d) => d.value > 0), [scopedCompliantCount, scopedExpiringSoonCompliance, scopedOverdueCompliance, scopedPendingCompliance]);
+
+  const liveComplianceByRisk = useMemo(() => [
+    { name: 'Low', value: accessibleCompliance.filter((c) => c.risk === 'low').length, color: '#3dd68c' },
+    { name: 'Medium', value: accessibleCompliance.filter((c) => c.risk === 'medium').length, color: '#f59e0b' },
+    { name: 'High', value: accessibleCompliance.filter((c) => c.risk === 'high').length, color: '#f97316' },
+    { name: 'Critical', value: accessibleCompliance.filter((c) => c.risk === 'critical').length, color: '#f43f5e' },
+  ].filter((d) => d.value > 0), [accessibleCompliance]);
 
   return (
     <div className="flex flex-col h-full">
@@ -1840,7 +2063,7 @@ function ComplianceReport() {
                 <table className="w-full min-w-[680px]">
                   <thead style={{ background: 'var(--surface2)' }}>
                     <tr>
-                      {['Hotel', 'Category', 'Status', 'Risk', 'Expiry'].map((h) => (
+                      {['Hotel', 'Item / Certificate', 'Category', 'Status', 'Risk', 'Expiry', 'Document'].map((h) => (
                         <th
                           key={h}
                           className="text-left text-xs font-bold uppercase tracking-wide text-muted-foreground px-4 py-3 border-b border-border"
@@ -1857,7 +2080,9 @@ function ComplianceReport() {
                           ? '#3dd68c'
                           : item.status === 'expiring-soon'
                             ? '#f59e0b'
-                            : '#f43f5e';
+                            : item.status === 'pending'
+                              ? '#60a5fa'
+                              : '#f43f5e';
                       const riskColor =
                         item.risk === 'critical'
                           ? '#f43f5e'
@@ -1868,7 +2093,7 @@ function ComplianceReport() {
                               : '#3dd68c';
                       return (
                         <tr
-                          key={i}
+                          key={item.id || i}
                           className="border-b border-border"
                           onMouseEnter={(e) =>
                             (e.currentTarget.style.background = 'var(--surface2)')
@@ -1878,7 +2103,8 @@ function ComplianceReport() {
                           <td className="px-4 py-3 text-xs text-muted-foreground">
                             {item.hotel.split(' ').slice(0, 2).join(' ')}
                           </td>
-                          <td className="px-4 py-3 font-medium text-sm">{item.category}</td>
+                          <td className="px-4 py-3 font-medium text-sm">{item.name || item.category}</td>
+                          <td className="px-4 py-3 text-xs text-muted-foreground">{item.category}</td>
                           <td className="px-4 py-3">
                             <span
                               className="text-xs font-semibold px-2 py-0.5 rounded-full capitalize"
@@ -1895,7 +2121,14 @@ function ComplianceReport() {
                               {item.risk}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-xs">{item.expiry}</td>
+                          <td className="px-4 py-3 text-xs">{item.expiry || '—'}</td>
+                          <td className="px-4 py-3">
+                            <DocumentTableCell
+                              documentName={(item as any).documentName || (item as any).document}
+                              documentUrl={(item as any).documentUrl}
+                              documents={getRecordDocuments(item)}
+                            />
+                          </td>
                         </tr>
                       );
                     })}
@@ -1915,7 +2148,7 @@ function ComplianceReport() {
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
                   <Pie
-                    data={complianceByStatus}
+                    data={liveComplianceByStatus}
                     cx="50%"
                     cy="50%"
                     innerRadius={55}
@@ -1923,7 +2156,7 @@ function ComplianceReport() {
                     paddingAngle={3}
                     dataKey="value"
                   >
-                    {complianceByStatus.map((entry, i) => (
+                    {liveComplianceByStatus.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
                     ))}
                   </Pie>
@@ -1940,7 +2173,7 @@ function ComplianceReport() {
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
                   <Pie
-                    data={complianceByRisk}
+                    data={liveComplianceByRisk}
                     cx="50%"
                     cy="50%"
                     innerRadius={55}
@@ -1948,7 +2181,7 @@ function ComplianceReport() {
                     paddingAngle={3}
                     dataKey="value"
                   >
-                    {complianceByRisk.map((entry, i) => (
+                    {liveComplianceByRisk.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
                     ))}
                   </Pie>
@@ -1959,25 +2192,40 @@ function ComplianceReport() {
             </div>
           </div>
         )}
-        {activeSection === 'export' && <ExportSection items={COMPLIANCE_EXPORT} />}
+        {activeSection === 'export' && <ExportSection items={COMPLIANCE_EXPORT} liveData={liveData} />}
       </div>
     </div>
   );
 }
 
 // ── Helper: Get real report dataset by ID ──────────────────────────────────────
+function formatReportDocs(item: any): string {
+  const docs = getRecordDocuments(item);
+  return docs.length > 0 ? docs.map((d) => d.name).join(', ') : '—';
+}
+
 function getReportDataset(
   reportId: string,
-  isPropertyAccessible?: (prop?: string | null) => boolean
+  isPropertyAccessible?: (prop?: string | null) => boolean,
+  liveData?: LiveReportsData
 ): { title: string; rows: Record<string, any>[] } {
   const check = (prop?: string | null) => !isPropertyAccessible || isPropertyAccessible(prop);
   const scopedMaint = MAINTENANCE_RECORDS.filter((m) => check(m.hotelName || m.hotelId));
   const scopedAssets = ASSETS.filter((a) => check(a.hotelName || a.hotelId));
   const scopedHotels = HOTELS.filter((h) => check(h.name || h.id));
-  const scopedInsurance = INSURANCE_POLICIES.filter((p) => check(p.hotel));
-  const scopedContracts = CONTRACT_DATA.filter((c) => check(c.hotel));
-  const scopedCompliance = COMPLIANCE_DATA.filter((c) => check(c.hotel));
-  const scopedUtilities = UTILITIES_DATA.filter((u) => check(u.property));
+  const insuranceSource =
+    liveData && liveData.insurance.length > 0 ? liveData.insurance : INSURANCE_POLICIES;
+  const contractsSource =
+    liveData && liveData.contracts.length > 0 ? liveData.contracts : CONTRACT_DATA;
+  const complianceSource =
+    liveData && liveData.compliance.length > 0 ? liveData.compliance : COMPLIANCE_DATA;
+  const utilitiesSource =
+    liveData && liveData.utilities.length > 0 ? liveData.utilities : UTILITIES_DATA;
+
+  const scopedInsurance = insuranceSource.filter((p) => check(p.hotel));
+  const scopedContracts = contractsSource.filter((c) => check(c.hotel));
+  const scopedCompliance = complianceSource.filter((c) => check(c.hotel));
+  const scopedUtilities = utilitiesSource.filter((u) => check(u.property));
 
   switch (reportId) {
     // ── Maintenance Reports ──
@@ -2105,13 +2353,15 @@ function getReportDataset(
       return {
         title: 'Insurance Policy Register',
         rows: scopedInsurance.map((p) => ({
+          'Policy Number': (p as any).policyNumber || '—',
           Property: p.hotel,
           'Insurance Type': p.type,
           'Underwriter / Company': p.company,
-          'Annual Premium': `£${p.premium.toLocaleString()}`,
-          'Coverage Limit': `£${(p.coverage / 1000000).toFixed(1)}M`,
+          'Annual Premium': `£${(p.premium || 0).toLocaleString()}`,
+          'Coverage Limit': p.coverage ? `£${(p.coverage / 1000000).toFixed(1)}M` : '—',
           'Expiry Date': p.expiry,
-          Status: p.status.toUpperCase(),
+          Document: formatReportDocs(p),
+          Status: String(p.status || 'active').toUpperCase(),
         })),
       };
     case 'ins-expiring':
@@ -2123,8 +2373,9 @@ function getReportDataset(
             Property: p.hotel,
             'Insurance Type': p.type,
             Underwriter: p.company,
-            'Annual Premium': `£${p.premium.toLocaleString()}`,
+            'Annual Premium': `£${(p.premium || 0).toLocaleString()}`,
             'Expiry Date': p.expiry,
+            Document: formatReportDocs(p),
             'Action Required': 'Broker renewal quote needed',
             Status: 'EXPIRING SOON',
           })),
@@ -2132,44 +2383,58 @@ function getReportDataset(
     case 'ins-claims':
       return {
         title: 'Insurance Claims History',
-        rows: [
-          {
-            'Claim ID': 'CLM-001',
-            Property: 'Crowne Plaza Kingston-south',
-            Policy: 'Building Insurance',
-            Amount: '£14,500',
-            Date: '2025-11-20',
-            Status: 'Settled',
-          },
-          {
-            'Claim ID': 'CLM-002',
-            Property: 'Stanhill Court',
-            Policy: 'Public Liability',
-            Amount: '£8,200',
-            Date: '2026-01-15',
-            Status: 'Under Review',
-          },
-          {
-            'Claim ID': 'CLM-003',
-            Property: 'River Club',
-            Policy: 'Waterfront Risk',
-            Amount: '£22,000',
-            Date: '2026-03-02',
-            Status: 'In Progress',
-          },
-        ].filter((c) => check(c.Property)),
+        rows: (
+          liveData && liveData.claims.length > 0
+            ? liveData.claims.map((c: any) => ({
+              'Claim ID': c.claimNumber || c.id || '—',
+              Property: c.hotel || c.property || '—',
+              Policy: c.policyType || c.type || '—',
+              Amount: c.claimAmount ? `£${Number(c.claimAmount).toLocaleString()}` : c.amount || '—',
+              Date: c.incidentDate || c.date || '—',
+              Status: c.status || 'Open',
+            }))
+            : [
+              {
+                'Claim ID': 'CLM-001',
+                Property: 'Crowne Plaza Kingston-south',
+                Policy: 'Building Insurance',
+                Amount: '£14,500',
+                Date: '2025-11-20',
+                Status: 'Settled',
+              },
+              {
+                'Claim ID': 'CLM-002',
+                Property: 'Stanhill Court',
+                Policy: 'Public Liability',
+                Amount: '£8,200',
+                Date: '2026-01-15',
+                Status: 'Under Review',
+              },
+              {
+                'Claim ID': 'CLM-003',
+                Property: 'River Club',
+                Policy: 'Waterfront Risk',
+                Amount: '£22,000',
+                Date: '2026-03-02',
+                Status: 'In Progress',
+              },
+            ]
+        ).filter((c) => check(c.Property)),
       };
-    case 'ins-premium':
+    case 'ins-premium': {
+      const byHotel = Array.from(new Set(scopedInsurance.map((p) => p.hotel))).map((hotel) => {
+        const rows = scopedInsurance.filter((p) => p.hotel === hotel);
+        return {
+          Property: hotel,
+          'Active Policies': rows.length,
+          'Total Annual Spend': `£${rows.reduce((s, p) => s + (p.premium || 0), 0).toLocaleString()}`,
+        };
+      });
       return {
         title: 'Premium Summary by Property',
-        rows: insuranceByHotel
-          .filter((h) => check(h.fullName))
-          .map((h) => ({
-            Property: h.fullName,
-            'Active Policies': h.policies,
-            'Total Annual Spend': `£${h.premium.toLocaleString()}`,
-          })),
+        rows: byHotel,
       };
+    }
 
     // ── Contract Reports ──
     case 'con-all':
@@ -2179,9 +2444,10 @@ function getReportDataset(
           'Contractor / Supplier': c.supplier,
           Property: c.hotel,
           'Service Category': c.category,
-          'Annual Value': `£${c.value.toLocaleString()}`,
+          'Annual Value': `£${(c.value || 0).toLocaleString()}`,
           'Contract End Date': c.endDate,
-          Status: c.status.toUpperCase(),
+          Document: formatReportDocs(c),
+          Status: String(c.status || 'active').toUpperCase(),
         })),
       };
     case 'con-expiring':
@@ -2193,22 +2459,26 @@ function getReportDataset(
             Supplier: c.supplier,
             Property: c.hotel,
             Category: c.category,
-            'Annual Value': `£${c.value.toLocaleString()}`,
+            'Annual Value': `£${(c.value || 0).toLocaleString()}`,
             'End Date': c.endDate,
+            Document: formatReportDocs(c),
             Status: 'EXPIRING SOON',
           })),
       };
-    case 'con-value':
+    case 'con-value': {
+      const byHotel = Array.from(new Set(scopedContracts.map((c) => c.hotel))).map((hotel) => {
+        const rows = scopedContracts.filter((c) => c.hotel === hotel);
+        return {
+          Property: hotel,
+          'Active Contracts': rows.length,
+          'Total Contract Value': `£${rows.reduce((s, c) => s + (c.value || 0), 0).toLocaleString()}`,
+        };
+      });
       return {
         title: 'Contract Value by Property',
-        rows: contractsByHotel
-          .filter((h) => check(h.fullName))
-          .map((h) => ({
-            Property: h.fullName,
-            'Active Contracts': h.contracts,
-            'Total Contract Value': `£${h.value.toLocaleString()}`,
-          })),
+        rows: byHotel,
       };
+    }
     case 'con-suppliers':
       return {
         title: 'Approved Suppliers Directory',
@@ -2216,9 +2486,9 @@ function getReportDataset(
           const contracts = scopedContracts.filter((c) => c.supplier === sup);
           return {
             'Supplier Name': sup,
-            Categories: contracts.map((c) => c.category).join(', '),
+            Categories: Array.from(new Set(contracts.map((c) => c.category))).join(', '),
             'Active Contracts': contracts.length,
-            'Total Value': `£${contracts.reduce((s, c) => s + c.value, 0).toLocaleString()}`,
+            'Total Value': `£${contracts.reduce((s, c) => s + (c.value || 0), 0).toLocaleString()}`,
           };
         }),
       };
@@ -2229,10 +2499,12 @@ function getReportDataset(
         title: 'Statutory Compliance Register',
         rows: scopedCompliance.map((c) => ({
           Property: c.hotel,
-          'Statutory Item': c.category,
-          'Risk Level': c.risk.toUpperCase(),
+          'Statutory Item': c.name || c.category,
+          Category: c.category,
+          'Risk Level': String(c.risk || 'medium').toUpperCase(),
           'Expiry Date': c.expiry,
-          Status: c.status.toUpperCase(),
+          Document: formatReportDocs(c),
+          Status: String(c.status || 'compliant').toUpperCase(),
         })),
       };
     case 'comp-overdue':
@@ -2242,9 +2514,11 @@ function getReportDataset(
           .filter((c) => c.status === 'overdue')
           .map((c) => ({
             Property: c.hotel,
-            'Statutory Item': c.category,
-            'Risk Level': c.risk.toUpperCase(),
+            'Statutory Item': c.name || c.category,
+            Category: c.category,
+            'Risk Level': String(c.risk || 'medium').toUpperCase(),
             'Expiry Date': c.expiry,
+            Document: formatReportDocs(c),
             Status: 'CRITICAL OVERDUE',
             'Action Required': 'Schedule urgent compliance inspection',
           })),
@@ -2256,9 +2530,11 @@ function getReportDataset(
           .filter((c) => c.status === 'expiring-soon')
           .map((c) => ({
             Property: c.hotel,
-            Certificate: c.category,
-            'Risk Level': c.risk.toUpperCase(),
+            Certificate: c.name || c.category,
+            Category: c.category,
+            'Risk Level': String(c.risk || 'medium').toUpperCase(),
             'Expiry Date': c.expiry,
+            Document: formatReportDocs(c),
             Status: 'EXPIRING SOON',
           })),
       };
@@ -2266,10 +2542,12 @@ function getReportDataset(
       return {
         title: 'Compliance Risk Assessment',
         rows: scopedCompliance.map((c) => ({
-          'Statutory Item': c.category,
+          'Statutory Item': c.name || c.category,
+          Category: c.category,
           Property: c.hotel,
-          'Assigned Risk': c.risk.toUpperCase(),
-          'Current Status': c.status.toUpperCase(),
+          'Assigned Risk': String(c.risk || 'medium').toUpperCase(),
+          Document: formatReportDocs(c),
+          'Current Status': String(c.status || 'compliant').toUpperCase(),
         })),
       };
 
@@ -2286,7 +2564,8 @@ function getReportDataset(
           'Contract End': u.contractEnd || 'Not Recorded',
           'Annual Cost': u.annualCost ? `£${u.annualCost.toLocaleString()}` : '—',
           Tariff: u.tariffRate,
-          Status: u.status.toUpperCase(),
+          Document: formatReportDocs(u),
+          Status: String(u.status || 'active').toUpperCase(),
         })),
       };
     case 'util-expiring':
@@ -2299,7 +2578,8 @@ function getReportDataset(
             'Utility Type': u.utilityType,
             Supplier: u.supplier,
             'Contract End': u.contractEnd,
-            'Annual Cost': `£${u.annualCost.toLocaleString()}`,
+            'Annual Cost': `£${(u.annualCost || 0).toLocaleString()}`,
+            Document: formatReportDocs(u),
             Status: 'RENEWAL DUE',
           })),
       };
@@ -2313,7 +2593,8 @@ function getReportDataset(
             'Utility Type': u.utilityType,
             Supplier: u.supplier,
             'Contract End': u.contractEnd,
-            'Annual Cost': `£${u.annualCost.toLocaleString()}`,
+            'Annual Cost': `£${(u.annualCost || 0).toLocaleString()}`,
+            Document: formatReportDocs(u),
             Status: 'EXPIRED',
             Action: 'Broker tender required',
           })),
@@ -2339,6 +2620,7 @@ function getReportDataset(
             'Utility Type': u.utilityType,
             Supplier: u.supplier,
             Tariff: u.tariffRate,
+            Document: formatReportDocs(u),
             Status: 'INCOMPLETE',
           })),
       };
@@ -2359,8 +2641,10 @@ function getReportDataset(
 // ── Export Section Component with View, Excel, and PDF functionality ───────────
 function ExportSection({
   items,
+  liveData,
 }: {
   items: { id: string; label: string; icon: React.ElementType; desc: string }[];
+  liveData?: LiveReportsData;
 }) {
   const { isPropertyAccessible } = useAuth();
   const [previewReport, setPreviewReport] = useState<{
@@ -2374,7 +2658,7 @@ function ExportSection({
 
   // 1. Export Excel using XLSX (SheetJS)
   const handleExportExcel = (report: { id: string; label: string }) => {
-    const dataset = getReportDataset(report.id, isPropertyAccessible);
+    const dataset = getReportDataset(report.id, isPropertyAccessible, liveData);
     if (!dataset.rows || dataset.rows.length === 0) {
       toast.error('No data available to export');
       return;
@@ -2397,7 +2681,7 @@ function ExportSection({
 
   // 2. Export / Print as PDF
   const handleExportPDF = (report: { id: string; label: string }) => {
-    const dataset = getReportDataset(report.id, isPropertyAccessible);
+    const dataset = getReportDataset(report.id, isPropertyAccessible, liveData);
     if (!dataset.rows || dataset.rows.length === 0) {
       toast.error('No data available to export');
       return;
@@ -2492,7 +2776,7 @@ function ExportSection({
 
   // 3. Open interactive View preview modal
   const handleView = (report: { id: string; label: string; desc: string }) => {
-    const dataset = getReportDataset(report.id, isPropertyAccessible);
+    const dataset = getReportDataset(report.id, isPropertyAccessible, liveData);
     setSearchQuery('');
     setPreviewReport({
       id: report.id,
@@ -2723,8 +3007,8 @@ function ExportSection({
                             (e.currentTarget.style.background = 'var(--surface2)')
                           }
                           onMouseLeave={(e) =>
-                            (e.currentTarget.style.background =
-                              idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.015)')
+                          (e.currentTarget.style.background =
+                            idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.015)')
                           }
                         >
                           {Object.keys(previewReport.rows[0]).map((col) => {
@@ -2799,15 +3083,20 @@ function ExportSection({
 }
 
 // ── Utilities Report Component ────────────────────────────────────────────────
-function UtilitiesReport() {
+function UtilitiesReport({ liveData }: { liveData: LiveReportsData }) {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
-  const [filterType, setFilterType] = useState<'All' | UtilityType>('All');
-  const [filterStatus, setFilterStatus] = useState<'all' | UtilityStatus>('all');
+  const [filterType, setFilterType] = useState<string>('All');
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+
+  const utilitySource = useMemo(
+    () => (liveData.utilities.length > 0 ? liveData.utilities : UTILITIES_DATA),
+    [liveData.utilities]
+  );
 
   const accessibleUtilities = useMemo(() => {
-    return UTILITIES_DATA.filter((u) => isPropertyAccessible(u.property));
-  }, [isPropertyAccessible]);
+    return utilitySource.filter((u) => isPropertyAccessible(u.property));
+  }, [utilitySource, isPropertyAccessible]);
 
   const filtered = accessibleUtilities.filter((u) => {
     const typeMatch = filterType === 'All' || u.utilityType === filterType;
@@ -2822,14 +3111,75 @@ function UtilitiesReport() {
   ).length;
   const scopedTotalCost = accessibleUtilities.reduce((sum, u) => sum + (u.annualCost || 0), 0);
 
-  const getStatusColor = (status: UtilityStatus) => {
+  const liveUtilitiesByProperty = useMemo(() => {
+    const props = Array.from(new Set(accessibleUtilities.map((u) => u.property || 'Portfolio')));
+    return props.map((fullName) => {
+      const rows = accessibleUtilities.filter((u) => (u.property || 'Portfolio') === fullName);
+      return {
+        name: fullName.split(' ').slice(0, 2).join(' '),
+        fullName,
+        electricity: rows.filter((u) => u.utilityType === 'Electricity').length,
+        gas: rows.filter((u) => u.utilityType === 'Gas').length,
+        water: rows.filter((u) => u.utilityType === 'Water').length,
+        annualCost: rows.reduce((sum, u) => sum + (u.annualCost || 0), 0),
+      };
+    });
+  }, [accessibleUtilities]);
+
+  const liveUtilitiesByType = useMemo(() => {
+    const typeColors: Record<string, string> = {
+      Electricity: '#f59e0b',
+      Gas: '#f97316',
+      Water: '#60a5fa',
+    };
+    const types = Array.from(new Set(accessibleUtilities.map((u) => u.utilityType || 'Other')));
+    return types.map((name, idx) => ({
+      name,
+      value: accessibleUtilities.filter((u) => (u.utilityType || 'Other') === name).length,
+      color: typeColors[name] || CHART_PALETTE[idx % CHART_PALETTE.length],
+    }));
+  }, [accessibleUtilities]);
+
+  const liveUtilitiesByStatus = useMemo(
+    () =>
+      [
+        {
+          name: 'Active',
+          value: accessibleUtilities.filter((u) => u.status === 'active').length,
+          color: '#3dd68c',
+        },
+        {
+          name: 'Expiring Soon',
+          value: accessibleUtilities.filter((u) => u.status === 'expiring-soon').length,
+          color: '#f59e0b',
+        },
+        {
+          name: 'Expired',
+          value: accessibleUtilities.filter((u) => u.status === 'expired').length,
+          color: '#f43f5e',
+        },
+        {
+          name: 'Incomplete',
+          value: accessibleUtilities.filter((u) => u.status === 'incomplete').length,
+          color: '#94a3b8',
+        },
+      ].filter((item) => item.value > 0),
+    [accessibleUtilities]
+  );
+
+  const flaggedUtilities = useMemo(
+    () => accessibleUtilities.filter((u) => Array.isArray(u.flags) && u.flags.length > 0),
+    [accessibleUtilities]
+  );
+
+  const getStatusColor = (status: string) => {
     if (status === 'active') return '#3dd68c';
     if (status === 'expiring-soon') return '#f59e0b';
     if (status === 'expired') return '#f43f5e';
     return '#94a3b8';
   };
 
-  const getTypeIcon = (type: UtilityType) => {
+  const getTypeIcon = (type: string) => {
     if (type === 'Electricity') return { color: '#f59e0b', label: '⚡' };
     if (type === 'Gas') return { color: '#f97316', label: '🔥' };
     return { color: '#60a5fa', label: '💧' };
@@ -2957,7 +3307,7 @@ function UtilitiesReport() {
                     </tr>
                   </thead>
                   <tbody>
-                    {utilitiesByProperty.map((row, idx) => (
+                    {liveUtilitiesByProperty.map((row, idx) => (
                       <tr
                         key={row.fullName || `${row.name}-${idx}`}
                         className="border-b border-border"
@@ -3016,6 +3366,7 @@ function UtilitiesReport() {
                         'Contract End',
                         'Annual Cost',
                         'Tariff Rate',
+                        'Document',
                         'Status',
                       ].map((h) => (
                         <th
@@ -3081,6 +3432,13 @@ function UtilitiesReport() {
                             {u.tariffRate}
                           </td>
                           <td className="px-4 py-3">
+                            <DocumentTableCell
+                              documentName={(u as any).documentName || (u as any).document}
+                              documentUrl={(u as any).documentUrl}
+                              documents={getRecordDocuments(u)}
+                            />
+                          </td>
+                          <td className="px-4 py-3">
                             <span
                               className="text-xs font-semibold px-2 py-0.5 rounded-full capitalize whitespace-nowrap"
                               style={{ background: `${statusColor}18`, color: statusColor }}
@@ -3097,7 +3455,7 @@ function UtilitiesReport() {
             </div>
 
             {/* Action Flags */}
-            {UTILITIES_DATA.filter((u) => u.flags && u.flags.length > 0).length > 0 && (
+            {flaggedUtilities.length > 0 && (
               <div
                 className="rounded-xl border border-border overflow-hidden"
                 style={{ background: 'var(--surface)' }}
@@ -3109,11 +3467,11 @@ function UtilitiesReport() {
                     className="text-xs px-2 py-0.5 rounded-full font-semibold"
                     style={{ background: 'rgba(244,63,94,0.12)', color: '#f43f5e' }}
                   >
-                    {UTILITIES_DATA.filter((u) => u.flags && u.flags.length > 0).length} accounts
+                    {flaggedUtilities.length} accounts
                   </span>
                 </div>
                 <div className="p-5 flex flex-col gap-3">
-                  {UTILITIES_DATA.filter((u) => u.flags && u.flags.length > 0).map((u) => (
+                  {flaggedUtilities.map((u) => (
                     <div
                       key={u.id}
                       className="flex items-start gap-3 p-3 rounded-lg border border-border"
@@ -3135,7 +3493,7 @@ function UtilitiesReport() {
                           {u.property} — {u.supplier}
                         </div>
                         <div className="flex flex-wrap gap-1.5 mt-1.5">
-                          {u.flags!.map((flag, fi) => (
+                          {(u.flags || []).map((flag: string, fi: number) => (
                             <span
                               key={fi}
                               className="text-xs px-2 py-0.5 rounded-full"
@@ -3164,7 +3522,7 @@ function UtilitiesReport() {
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
                   <Pie
-                    data={utilitiesByType}
+                    data={liveUtilitiesByType}
                     cx="50%"
                     cy="50%"
                     innerRadius={55}
@@ -3172,7 +3530,7 @@ function UtilitiesReport() {
                     paddingAngle={3}
                     dataKey="value"
                   >
-                    {utilitiesByType.map((entry, i) => (
+                    {liveUtilitiesByType.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
                     ))}
                   </Pie>
@@ -3189,7 +3547,7 @@ function UtilitiesReport() {
               <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
                   <Pie
-                    data={utilitiesByStatus}
+                    data={liveUtilitiesByStatus}
                     cx="50%"
                     cy="50%"
                     innerRadius={55}
@@ -3197,7 +3555,7 @@ function UtilitiesReport() {
                     paddingAngle={3}
                     dataKey="value"
                   >
-                    {utilitiesByStatus.map((entry, i) => (
+                    {liveUtilitiesByStatus.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
                     ))}
                   </Pie>
@@ -3213,7 +3571,7 @@ function UtilitiesReport() {
               <div className="font-head font-bold text-sm mb-4">Utility Accounts by Property</div>
               <ResponsiveContainer width="100%" height={220}>
                 <BarChart
-                  data={utilitiesByProperty}
+                  data={liveUtilitiesByProperty}
                   margin={{ top: 0, right: 0, left: -20, bottom: 0 }}
                 >
                   <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--text2)' }} />
@@ -3240,7 +3598,7 @@ function UtilitiesReport() {
               </div>
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart
-                  data={utilitiesByProperty.filter((p) => p.annualCost > 0)}
+                  data={liveUtilitiesByProperty.filter((p) => p.annualCost > 0)}
                   margin={{ top: 0, right: 0, left: -10, bottom: 0 }}
                 >
                   <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--text2)' }} />
@@ -3264,7 +3622,7 @@ function UtilitiesReport() {
           </div>
         )}
 
-        {activeSection === 'export' && <ExportSection items={UTILITIES_EXPORT} />}
+        {activeSection === 'export' && <ExportSection items={UTILITIES_EXPORT} liveData={liveData} />}
       </div>
     </div>
   );
@@ -3657,6 +4015,7 @@ function AssetReport() {
 export default function ReportsClient() {
   const searchParams = useSearchParams();
   const [reportType, setReportType] = useState<string>('asset');
+  const liveData = useLiveReportsData();
 
   useEffect(() => {
     const type = searchParams?.get('type') || 'asset';
@@ -3664,9 +4023,9 @@ export default function ReportsClient() {
   }, [searchParams]);
 
   if (reportType === 'maintenance') return <MaintenanceReport />;
-  if (reportType === 'insurance') return <InsuranceReport />;
-  if (reportType === 'contracts') return <ContractReport />;
-  if (reportType === 'compliance') return <ComplianceReport />;
-  if (reportType === 'utilities') return <UtilitiesReport />;
+  if (reportType === 'insurance') return <InsuranceReport liveData={liveData} />;
+  if (reportType === 'contracts') return <ContractReport liveData={liveData} />;
+  if (reportType === 'compliance') return <ComplianceReport liveData={liveData} />;
+  if (reportType === 'utilities') return <UtilitiesReport liveData={liveData} />;
   return <AssetReport />;
 }

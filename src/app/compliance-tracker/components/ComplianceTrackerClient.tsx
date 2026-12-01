@@ -33,7 +33,7 @@ import {
 import LoadingPagination from '@/components/ui/LoadingPagination';
 import { useLoadingPagination } from '@/hooks/useLoadingPagination';
 import CustomDropdown from '@/components/ui/CustomDropdown';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 import { useLiveProperties } from '@/hooks/useLiveProperties';
 import { useSearchParams } from 'next/navigation';
@@ -61,7 +61,7 @@ export default function ComplianceTrackerClient() {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) return parsed;
         }
-      } catch {}
+      } catch { }
     }
     return [];
   });
@@ -105,7 +105,7 @@ export default function ComplianceTrackerClient() {
             const parsed = JSON.parse(saved);
             if (Array.isArray(parsed)) setCustomCategories(parsed);
           }
-        } catch {}
+        } catch { }
       }
     };
     window.addEventListener('samko:compliance_categories_updated', handleCategorySync);
@@ -191,6 +191,7 @@ export default function ComplianceTrackerClient() {
     documentName: '',
     documentUrl: '',
     documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
   const fetchCompliance = useCallback(async () => {
@@ -214,7 +215,16 @@ export default function ComplianceTrackerClient() {
             status: s,
             assignee: c.responsiblePerson || c.assignee || '',
             notes: c.notes || c.description || 'Statutory compliance obligation',
-          };
+            complianceType: c.complianceType || c.section || c.portal || 'OpCo',
+            section: c.section || 'OpCo',
+            portal: c.portal || 'opco',
+            department: c.department || '',
+            area: c.area || c.location || '',
+            regulatoryAuthority: c.regulatoryAuthority || c.standard || '',
+            contractor: c.contractor || '',
+            frequency: c.frequency || '',
+            riskRating: c.riskRating || 'medium',
+          } as any;
         });
         setComplianceList(normalized);
       }
@@ -340,9 +350,19 @@ export default function ComplianceTrackerClient() {
       documentName: addForm.documentName,
       documentUrl: addForm.documentUrl,
       documentSize: addForm.documentSize,
+      documents: addForm.documents,
     } as any;
 
     setComplianceList((prev) => [newItem, ...prev]);
+    setAddForm((prev) => ({
+      ...prev,
+      title: '',
+      notes: '',
+      documentName: '',
+      documentUrl: '',
+      documentSize: '',
+      documents: [],
+    }));
     setShowAddModal(false);
 
     toast.success('Record logged & saved to database', {
@@ -766,16 +786,18 @@ export default function ComplianceTrackerClient() {
                               fontSize: 13,
                               fontWeight: 700,
                               color:
-                                days < 0
-                                  ? 'var(--critical)'
-                                  : days < 30
-                                    ? 'var(--warning)'
-                                    : days < 60
+                                isNaN(days)
+                                  ? 'var(--text3)'
+                                  : days < 0
+                                    ? 'var(--critical)'
+                                    : days < 30
                                       ? 'var(--warning)'
-                                      : 'var(--text2)',
+                                      : days < 60
+                                        ? 'var(--warning)'
+                                        : 'var(--text2)',
                             }}
                           >
-                            {days < 0 ? `${Math.abs(days)}d overdue` : `${days}d`}
+                            {isNaN(days) ? '—' : days < 0 ? `${Math.abs(days)}d overdue` : `${days}d`}
                           </span>
                         </td>
                         <td className="table-cell">
@@ -813,6 +835,7 @@ export default function ComplianceTrackerClient() {
                           <DocumentTableCell
                             documentName={(item as any).documentName || (item as any).document || (item as any).certificateUrl || (item as any).certificateName}
                             documentUrl={(item as any).documentUrl || (item as any).certificateUrl}
+                            documents={getRecordDocuments(item)}
                           />
                         </td>
                       </tr>
@@ -827,24 +850,43 @@ export default function ComplianceTrackerClient() {
                             }}
                           >
                             <div className="flex items-start justify-between gap-4">
-                              <div>
-                                <p
-                                  className="font-head text-muted-foreground"
-                                  style={{
-                                    fontSize: 10,
-                                    letterSpacing: '1px',
-                                    textTransform: 'uppercase',
-                                    marginBottom: 4,
-                                  }}
-                                >
-                                  Notes
-                                </p>
-                                <p
-                                  className="text-foreground"
-                                  style={{ fontSize: 13, lineHeight: 1.5 }}
-                                >
-                                  {item.notes}
-                                </p>
+                              <div className="flex-1 space-y-2">
+                                <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground pb-2 border-b border-border">
+                                  {Boolean((item as any).department) && (
+                                    <span><strong className="text-foreground">Dept:</strong> {(item as any).department}</span>
+                                  )}
+                                  {Boolean((item as any).area) && (
+                                    <span><strong className="text-foreground">Area:</strong> {(item as any).area}</span>
+                                  )}
+                                  {Boolean((item as any).regulatoryAuthority) && (
+                                    <span><strong className="text-foreground">Authority:</strong> {(item as any).regulatoryAuthority}</span>
+                                  )}
+                                  {Boolean((item as any).contractor) && (
+                                    <span><strong className="text-foreground">Contractor:</strong> {(item as any).contractor}</span>
+                                  )}
+                                  {Boolean((item as any).frequency) && (
+                                    <span><strong className="text-foreground">Frequency:</strong> {(item as any).frequency}</span>
+                                  )}
+                                </div>
+                                <div>
+                                  <p
+                                    className="font-head text-muted-foreground"
+                                    style={{
+                                      fontSize: 10,
+                                      letterSpacing: '1px',
+                                      textTransform: 'uppercase',
+                                      marginBottom: 4,
+                                    }}
+                                  >
+                                    Notes
+                                  </p>
+                                  <p
+                                    className="text-foreground"
+                                    style={{ fontSize: 13, lineHeight: 1.5 }}
+                                  >
+                                    {item.notes}
+                                  </p>
+                                </div>
                               </div>
                               {!isViewer && canEdit && (
                                 <div className="flex items-center gap-2 flex-shrink-0">
@@ -1107,22 +1149,18 @@ export default function ComplianceTrackerClient() {
 
               <div>
                 <DocumentUploadField
-                  label="Compliance Evidence / Certificate / Document (Optional)"
+                  label="Compliance Evidence / Certificates / Documents (Optional)"
+                  documents={addForm.documents}
                   documentName={addForm.documentName}
-                  onUpload={({ name, url, size }) =>
+                  documentUrl={addForm.documentUrl}
+                  documentSize={addForm.documentSize}
+                  onDocumentsChange={(docs) =>
                     setAddForm({
                       ...addForm,
-                      documentName: name,
-                      documentUrl: url,
-                      documentSize: size || '',
-                    })
-                  }
-                  onRemove={() =>
-                    setAddForm({
-                      ...addForm,
-                      documentName: '',
-                      documentUrl: '',
-                      documentSize: '',
+                      documents: docs,
+                      documentName: docs[0]?.name || '',
+                      documentUrl: docs[0]?.url || '',
+                      documentSize: docs[0]?.size || '',
                     })
                   }
                 />

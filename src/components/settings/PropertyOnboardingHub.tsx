@@ -43,6 +43,7 @@ import CustomDropdown from '@/components/ui/CustomDropdown';
 import ConfirmDeleteModal from '@/components/modals/ConfirmDeleteModal';
 import LoadingPagination from '@/components/ui/LoadingPagination';
 import { useLoadingPagination } from '@/hooks/useLoadingPagination';
+import DocumentUploadField from '@/components/ui/DocumentUploadField';
 import { getLiveProperties, saveLivePropertiesToCache } from '@/hooks/useLiveProperties';
 import { useAuth } from '@/lib/authContext';
 import { recordAuditLog } from '@/lib/auditLogger';
@@ -2499,52 +2500,28 @@ export default function PropertyOnboardingHub() {
                     if (f.type === 'file') {
                       return (
                         <div key={f.key} className="sm:col-span-2 md:col-span-3">
-                          <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
-                            {f.label} (Upload from Computer)
-                          </label>
-                          <div className="p-3 rounded-xl border border-dashed border-cyan-500/40 bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div className="flex items-center gap-2">
-                              <FileUp size={18} className="text-cyan-400 flex-shrink-0" />
-                              <div>
-                                <div className="text-xs font-bold text-foreground">
-                                  {quickFormData.fileName
-                                    ? quickFormData.fileName
-                                    : 'No file chosen from computer'}
-                                </div>
-                                <div className="text-[10px] text-muted-foreground">
-                                  {quickFormData.fileSize
-                                    ? `Size: ${quickFormData.fileSize}`
-                                    : 'Supports PDF, Word (.docx), Excel (.xlsx), Images'}
-                                </div>
-                              </div>
-                            </div>
-
-                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/40 cursor-pointer">
-                              <Paperclip size={13} />
-                              {quickFormData.fileName ? 'Change File' : 'Browse File from Computer'}
-                              <input
-                                type="file"
-                                accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.dwg"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (!file) return;
-                                  const sizeStr =
-                                    file.size > 1024 * 1024
-                                      ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-                                      : `${Math.round(file.size / 1024)} KB`;
-                                  setQuickFormData({
-                                    ...quickFormData,
-                                    fileName: file.name,
-                                    fileSize: sizeStr,
-                                    fileType: file.name.split('.').pop()?.toUpperCase() || 'FILE',
-                                    name: quickFormData.name || file.name.replace(/\.[^/.]+$/, ''),
-                                  });
-                                  toast.success(`Attached: ${file.name}`);
-                                }}
-                                className="hidden"
-                              />
-                            </label>
-                          </div>
+                          <DocumentUploadField
+                            label={`${f.label} (Upload Multiple Documents Supported)`}
+                            documents={Array.isArray(quickFormData.documents) ? quickFormData.documents : []}
+                            documentName={quickFormData.fileName || quickFormData.documentName}
+                            documentUrl={quickFormData.fileUrl || quickFormData.documentUrl}
+                            documentSize={quickFormData.fileSize}
+                            onDocumentsChange={(docs) =>
+                              setQuickFormData({
+                                ...quickFormData,
+                                documents: docs,
+                                fileName: docs[0]?.name || '',
+                                fileSize: docs[0]?.size || '',
+                                fileType: docs[0]?.name?.split('.').pop()?.toUpperCase() || '',
+                                fileUrl: docs[0]?.url || '',
+                                documentName: docs[0]?.name || '',
+                                documentUrl: docs[0]?.url || '',
+                                name:
+                                  quickFormData.name ||
+                                  (docs[0]?.name ? docs[0].name.replace(/\.[^/.]+$/, '') : ''),
+                              })
+                            }
+                          />
                         </div>
                       );
                     }

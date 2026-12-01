@@ -21,6 +21,7 @@ import {
   Check,
   Edit2,
   Tag,
+  FileText,
 } from 'lucide-react';
 import Icon from '@/components/ui/AppIcon';
 import CustomDropdown from '@/components/ui/CustomDropdown';
@@ -39,11 +40,11 @@ import { useLoadingPagination } from '@/hooks/useLoadingPagination';
 import TableCheckbox from '@/components/ui/TableCheckbox';
 import BulkActionBar from '@/components/ui/BulkActionBar';
 import ConfirmDeleteModal from '@/components/modals/ConfirmDeleteModal';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { openDocumentInNewTab, openDocumentPreview, AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 
-type UtilityType = 'Electricity' | 'Gas' | 'Water' | string;
-type UtilityStatus = 'active' | 'expiring-soon' | 'expired' | 'incomplete';
+type UtilityType = 'Electricity' | 'Energy' | 'Gas' | 'Water' | string;
+type UtilityStatus = 'active' | 'expiring-soon' | 'expired' | 'incomplete' | 'flagged';
 
 interface UtilityAccount {
   id: string;
@@ -54,8 +55,8 @@ interface UtilityAccount {
   meterReference: string;
   contractStart: string;
   contractEnd: string;
-  annualCost: number;
-  monthlyCost: number;
+  annualCost: number | null;
+  monthlyCost: number | null;
   tariffRate: string;
   portalLogin: string;
   supplierPhone: string;
@@ -63,6 +64,10 @@ interface UtilityAccount {
   status: UtilityStatus;
   notes?: string;
   flags?: string[];
+  document?: string;
+  documentName?: string;
+  documentUrl?: string;
+  documents?: AttachedDocument[];
 }
 
 // ─── REAL DATA — Seeded from Samko_Holdings_Utilities_Master ─────────────────
@@ -125,12 +130,14 @@ const UTILITIES: UtilityAccount[] = [
 
 const UTILITY_ICONS: Record<UtilityType, React.ElementType> = {
   Electricity: Zap,
+  Energy: Zap,
   Gas: Flame,
   Water: Droplets,
 };
 
 const UTILITY_COLORS: Record<UtilityType, string> = {
   Electricity: '#f59e0b',
+  Energy: '#f59e0b',
   Gas: '#f97316',
   Water: '#38bdf8',
 };
@@ -139,13 +146,15 @@ const STATUS_CONFIG: Record<UtilityStatus, { label: string; bg: string; color: s
   active: { label: 'Active', bg: 'rgba(61,214,140,0.12)', color: '#3dd68c' },
   'expiring-soon': { label: 'Expiring Soon', bg: 'rgba(245,158,11,0.12)', color: '#f59e0b' },
   expired: { label: 'Expired', bg: 'rgba(244,63,94,0.12)', color: '#f43f5e' },
+  flagged: { label: 'Flagged', bg: 'rgba(249,115,22,0.12)', color: '#f97316' },
   incomplete: { label: 'Incomplete', bg: 'rgba(148,163,184,0.12)', color: '#94a3b8' },
 };
 
 const PROPERTIES = Array.from(new Set(UTILITIES.map((u) => u.property))).sort();
 
-function fmt(n: number) {
-  return n > 0 ? `£${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}` : '—';
+function fmt(n: number | null | undefined) {
+  if (typeof n !== 'number' || isNaN(n)) return '—';
+  return `£${n.toLocaleString('en-GB', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
 function fmtDate(dateStr: string): string {
@@ -242,62 +251,46 @@ export default function UtilitiesRegisterClient() {
     dropdowns: cmsDropdowns,
   } = useDeepPageCms('utilities');
 
+  const DEFAULT_UTILITY_COLUMNS: ColumnDefinition[] = useMemo(
+    () => [
+      { id: 'property', label: 'Property', visible: true, order: 1, originalLabel: 'Property' },
+      { id: 'utilityType', label: 'Utility Type', visible: true, order: 2, originalLabel: 'Utility Type' },
+      { id: 'supplier', label: 'Supplier', visible: true, order: 3, originalLabel: 'Supplier' },
+      { id: 'accountNumber', label: 'Account Number', visible: true, order: 4, originalLabel: 'Account Number' },
+      { id: 'meterReference', label: 'Meter Reference / MPAN / MPRN', visible: true, order: 5, originalLabel: 'Meter Reference / MPAN / MPRN' },
+      { id: 'contractStart', label: 'Contract Start', visible: true, order: 6, originalLabel: 'Contract Start' },
+      { id: 'contractEnd', label: 'Contract End', visible: true, order: 7, originalLabel: 'Contract End' },
+      { id: 'annualCost', label: 'Annual Cost (£)', visible: true, order: 8, originalLabel: 'Annual Cost (£)' },
+      { id: 'monthlyCost', label: 'Monthly Cost (£)', visible: true, order: 9, originalLabel: 'Monthly Cost (£)' },
+      { id: 'tariffRate', label: 'Tariff / Rate', visible: true, order: 10, originalLabel: 'Tariff / Rate' },
+      { id: 'portalLogin', label: 'Portal Login', visible: true, order: 11, originalLabel: 'Portal Login' },
+      { id: 'supplierPhone', label: 'Supplier Phone', visible: true, order: 12, originalLabel: 'Supplier Phone' },
+      { id: 'supplierEmail', label: 'Supplier Email', visible: true, order: 13, originalLabel: 'Supplier Email' },
+      { id: 'status', label: 'Status', visible: true, order: 14, originalLabel: 'Status' },
+      { id: 'notes', label: 'Notes / Flags', visible: true, order: 15, originalLabel: 'Notes / Flags' },
+      { id: 'document', label: 'Document', visible: true, order: 16, originalLabel: 'Document' },
+      { id: 'actions', label: 'Actions', visible: true, order: 17, originalLabel: 'Actions' },
+    ],
+    []
+  );
+
   const activeColumns = useMemo(() => {
+    const defaultMap = new Map(DEFAULT_UTILITY_COLUMNS.map((dc) => [dc.id.toLowerCase(), dc]));
     let cols: ColumnDefinition[] = [];
     if (cmsColumns && cmsColumns.length > 0) {
-      cols = [...cmsColumns].filter((c) => c.visible !== false);
+      const cmsById = new Map(cmsColumns.map((c) => [c.id.toLowerCase(), c]));
+      const standardCols = DEFAULT_UTILITY_COLUMNS.filter((dc) => {
+        const cmsMatch = cmsById.get(dc.id.toLowerCase());
+        return cmsMatch ? cmsMatch.visible !== false : true;
+      });
+      const customCols = cmsColumns.filter(
+        (c) => c.visible !== false && !defaultMap.has(c.id.toLowerCase())
+      );
+      cols = [...standardCols, ...customCols];
     } else {
-      cols = [
-        {
-          id: 'property',
-          label: 'Property / Site',
-          visible: true,
-          order: 1,
-          originalLabel: 'Property / Site',
-        },
-        {
-          id: 'utilityType',
-          label: 'Utility Type',
-          visible: true,
-          order: 2,
-          originalLabel: 'Utility Type',
-        },
-        { id: 'supplier', label: 'Supplier', visible: true, order: 3, originalLabel: 'Supplier' },
-        {
-          id: 'accountNumber',
-          label: 'Account Number',
-          visible: true,
-          order: 4,
-          originalLabel: 'Account Number',
-        },
-        {
-          id: 'meterReference',
-          label: 'Meter Reference',
-          visible: true,
-          order: 5,
-          originalLabel: 'Meter Reference',
-        },
-        {
-          id: 'contractEnd',
-          label: 'Contract End',
-          visible: true,
-          order: 6,
-          originalLabel: 'Contract End',
-        },
-        {
-          id: 'annualCost',
-          label: 'Annual Cost',
-          visible: true,
-          order: 7,
-          originalLabel: 'Annual Cost',
-        },
-        { id: 'status', label: 'Status', visible: true, order: 8, originalLabel: 'Status' },
-        { id: 'document', label: 'Document', visible: true, order: 9, originalLabel: 'Document' },
-        { id: 'actions', label: 'Actions', visible: true, order: 10, originalLabel: 'Actions' },
-      ];
+      cols = DEFAULT_UTILITY_COLUMNS;
     }
 
-    // Guarantee data columns first, then Document, then Actions ALWAYS last!
     const nonActions = cols
       .filter(
         (c) =>
@@ -326,7 +319,7 @@ export default function UtilitiesRegisterClient() {
     };
 
     return [...nonActions, docCol, actionsCol];
-  }, [cmsColumns]);
+  }, [cmsColumns, DEFAULT_UTILITY_COLUMNS]);
 
   const [accounts, setAccounts] = useState<UtilityAccount[]>(() => {
     if (typeof window !== 'undefined') {
@@ -339,17 +332,10 @@ export default function UtilitiesRegisterClient() {
             sessionStorage.removeItem('samko_cache_utilities');
           }
         }
-      } catch {}
+      } catch { }
     }
-    if (cmsItems && cmsItems.length > 0) return cmsItems as any;
     return UTILITIES;
   });
-
-  useEffect(() => {
-    if (cmsItems && cmsItems.length > 0) {
-      setAccounts(cmsItems as any);
-    }
-  }, [cmsItems]);
   const [properties, setProperties] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -394,6 +380,15 @@ export default function UtilitiesRegisterClient() {
   const [filterProperty, setFilterProperty] = useState<string[]>([]);
   const [filterStatus, setFilterStatus] = useState<string[]>([]);
   const [selectedAccount, setSelectedAccount] = useState<UtilityAccount | null>(null);
+  const [viewingDocument, setViewingDocument] = useState<{
+    name: string;
+    url?: string;
+    documents?: AttachedDocument[];
+    property?: string;
+    utilityType?: string;
+    supplier?: string;
+    notes?: string;
+  } | null>(null);
   // Dynamic Categories and Types state
   const [customTypes, setCustomTypes] = useState<string[]>(() => {
     if (typeof window !== 'undefined') {
@@ -403,7 +398,7 @@ export default function UtilitiesRegisterClient() {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) return parsed;
         }
-      } catch {}
+      } catch { }
     }
     return [];
   });
@@ -416,7 +411,7 @@ export default function UtilitiesRegisterClient() {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) return parsed;
         }
-      } catch {}
+      } catch { }
     }
     return [];
   });
@@ -547,7 +542,7 @@ export default function UtilitiesRegisterClient() {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('samko_utility_types', JSON.stringify(updatedCustom));
-      } catch {}
+      } catch { }
     }
     removeDropdownOptionByName('utilities', 'type', oldName);
     addDropdownOption('utilities', 'type', newName);
@@ -562,7 +557,7 @@ export default function UtilitiesRegisterClient() {
     if (typeof window !== 'undefined') {
       try {
         sessionStorage.setItem('samko_cache_utilities', JSON.stringify(updatedAccounts));
-      } catch {}
+      } catch { }
     }
 
     setFilterTypes((prev) =>
@@ -681,7 +676,7 @@ export default function UtilitiesRegisterClient() {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('samko_utility_categories', JSON.stringify(updatedCustom));
-      } catch {}
+      } catch { }
     }
     removeDropdownOptionByName('utilities', 'category', oldName);
     addDropdownOption('utilities', 'category', newName);
@@ -722,6 +717,7 @@ export default function UtilitiesRegisterClient() {
     documentName: '',
     documentUrl: '',
     documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
   const fetchUtilitiesData = useCallback(async () => {
@@ -735,7 +731,7 @@ export default function UtilitiesRegisterClient() {
         setAccounts(res.data);
         try {
           sessionStorage.setItem('samko_cache_utilities', JSON.stringify(res.data));
-        } catch {}
+        } catch { }
       }
       if (propsRes.success && propsRes.data && propsRes.data.length > 0) {
         setProperties(propsRes.data);
@@ -753,6 +749,7 @@ export default function UtilitiesRegisterClient() {
 
   useEffect(() => {
     const handleDataChanged = (e: any) => {
+      if (e.detail?.localUpdated) return;
       if (e.detail?.type === 'utilities' || e.detail?.type === 'properties') {
         fetchUtilitiesData();
       }
@@ -794,14 +791,15 @@ export default function UtilitiesRegisterClient() {
 
   const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.supplier.trim() || !formData.accountNumber.trim()) return;
+    if (!formData.supplier.trim()) return;
     setSaving(true);
     const tempId = `u-${Date.now()}`;
     const payload = {
       ...formData,
       id: tempId,
-      annualCost: Number(formData.annualCost) || 0,
-      monthlyCost: Number(formData.monthlyCost) || 0,
+      annualCost: formData.annualCost === '' ? null : Number(formData.annualCost),
+      monthlyCost: formData.monthlyCost === '' ? null : Number(formData.monthlyCost),
+      portal: isPropco ? 'propco' : 'opco',
     };
     try {
       const res = await api.utilities.create(payload);
@@ -830,6 +828,7 @@ export default function UtilitiesRegisterClient() {
         documentName: '',
         documentUrl: '',
         documentSize: '',
+        documents: [],
       });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
@@ -859,8 +858,14 @@ export default function UtilitiesRegisterClient() {
     try {
       const updated = {
         ...editingAccount,
-        annualCost: Number(editingAccount.annualCost) || 0,
-        monthlyCost: Number(editingAccount.monthlyCost) || 0,
+        annualCost:
+          editingAccount.annualCost === null || (editingAccount.annualCost as any) === ''
+            ? null
+            : Number(editingAccount.annualCost),
+        monthlyCost:
+          editingAccount.monthlyCost === null || (editingAccount.monthlyCost as any) === ''
+            ? null
+            : Number(editingAccount.monthlyCost),
       };
       setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       if (selectedAccount?.id === updated.id) {
@@ -872,7 +877,9 @@ export default function UtilitiesRegisterClient() {
       });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
-          new CustomEvent('samko:data-changed', { detail: { type: 'utilities', id: updated.id } })
+          new CustomEvent('samko:data-changed', {
+            detail: { type: 'utilities', id: updated.id, localUpdated: true },
+          })
         );
       }
       await api.utilities.update(updated.id, updated);
@@ -923,9 +930,13 @@ export default function UtilitiesRegisterClient() {
   const expiredCount = accessibleAccounts.filter((u) => u.status === 'expired').length;
   const incompleteCount = accessibleAccounts.filter((u) => u.status === 'incomplete').length;
   const totalAnnual = accessibleAccounts
-    .filter((u) => u.annualCost > 0)
-    .reduce((sum, u) => sum + u.annualCost, 0);
-  const flaggedCount = accessibleAccounts.filter((u) => u.flags && u.flags.length > 0).length;
+    .filter((u) => typeof u.annualCost === 'number' && u.annualCost > 0)
+    .reduce((sum, u) => sum + (u.annualCost || 0), 0);
+  const flaggedCount = accessibleAccounts.filter(
+    (u) =>
+      u.status === 'flagged' ||
+      (Array.isArray(u.flags) ? u.flags.length > 0 : Boolean(u.flags))
+  ).length;
 
   const filtered = useMemo(() => {
     return accessibleAccounts.filter((u) => {
@@ -1099,23 +1110,35 @@ export default function UtilitiesRegisterClient() {
       'Supplier',
       'Account Number',
       'Meter Reference',
-      'Annual Cost',
-      'Monthly Cost',
       'Contract Start',
       'Contract End',
+      'Annual Cost',
+      'Monthly Cost',
+      'Tariff / Rate',
+      'Portal Login',
+      'Phone',
+      'Email',
       'Status',
+      'Notes / Flags',
+      'Document',
     ];
     const rows = filtered.map((u: any) => [
       `"${u.property || ''}"`,
       `"${u.utilityType || ''}"`,
       `"${(u.supplier || '').replace(/"/g, '""')}"`,
       `"${u.accountNumber || ''}"`,
-      `"${u.meterReference || ''}"`,
-      u.annualCost,
-      u.monthlyCost,
+      `"${(u.meterReference || '').replace(/"/g, '""')}"`,
       `"${u.contractStart || ''}"`,
       `"${u.contractEnd || ''}"`,
+      u.annualCost ?? '',
+      u.monthlyCost ?? '',
+      `"${(u.tariffRate || '').replace(/"/g, '""')}"`,
+      `"${u.portalLogin || ''}"`,
+      `"${u.supplierPhone || u.phone || ''}"`,
+      `"${u.supplierEmail || u.email || ''}"`,
       `"${u.status || ''}"`,
+      `"${(u.notes || '').replace(/"/g, '""')}"`,
+      `"${u.documentName || u.document || ''}"`,
     ]);
     const csvContent = [headers.join(','), ...rows.map((r: string[]) => r.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1258,8 +1281,8 @@ export default function UtilitiesRegisterClient() {
           const typeAccounts = accessibleAccounts.filter((u) => u.utilityType === type);
           const typeActive = typeAccounts.filter((u) => u.status === 'active').length;
           const typeAnnual = typeAccounts
-            .filter((u) => u.annualCost > 0)
-            .reduce((sum, u) => sum + u.annualCost, 0);
+            .filter((u) => typeof u.annualCost === 'number' && u.annualCost > 0)
+            .reduce((sum, u) => sum + (u.annualCost || 0), 0);
           const TypeIcon = UTILITY_ICONS[type];
           const color = UTILITY_COLORS[type];
           const isCardActive =
@@ -1333,7 +1356,8 @@ export default function UtilitiesRegisterClient() {
             { value: 'active', label: 'Active', color: '#3dd68c' },
             { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
             { value: 'expired', label: 'Expired', color: '#f43f5e' },
-            { value: 'incomplete', label: 'Incomplete', color: '#f59e0b' },
+            { value: 'flagged', label: 'Flagged', color: '#f97316' },
+            { value: 'incomplete', label: 'Incomplete', color: '#94a3b8' },
           ]}
           onChange={setFilterStatus}
         />
@@ -1355,291 +1379,360 @@ export default function UtilitiesRegisterClient() {
         >
           <div className="overflow-x-auto custom-scrollbar">
             <table className="w-full text-left border-collapse" style={{ minWidth: 1050 }}>
-            <thead>
-              <tr style={{ background: 'var(--surface2)' }}>
-                {hasDeleteAccess && (
-                  <th className="px-3 py-3 w-10 text-center">
-                    <TableCheckbox
-                      checked={isAllAccountsPageSelected}
-                      indeterminate={isSomeAccountsPageSelected}
-                      onChange={handleToggleSelectAllAccountsPage}
-                      title="Select all on this page"
-                    />
-                  </th>
-                )}
-                {activeColumns.map((col) => (
-                  <th
-                    key={col.id}
-                    className={`px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap ${
-                      col.id.toLowerCase() === 'actions' ? 'text-right' : 'text-left'
-                    }`}
-                  >
-                    {col.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedAccounts.map((account) => {
-                const TypeIcon = UTILITY_ICONS[account.utilityType] || Zap;
-                const color = UTILITY_COLORS[account.utilityType] || '#e8c97a';
-                const sc = STATUS_CONFIG[account.status] || STATUS_CONFIG.active;
-                return (
-                  <tr
-                    key={account.id}
-                    className={`border-t border-border cursor-pointer transition-colors ${selectedAccountIds.includes(account.id) ? 'bg-[#e8c97a]/5' : ''}`}
-                    onMouseEnter={(e) =>
+              <thead>
+                <tr style={{ background: 'var(--surface2)' }}>
+                  {hasDeleteAccess && (
+                    <th className="px-3 py-3 w-10 text-center">
+                      <TableCheckbox
+                        checked={isAllAccountsPageSelected}
+                        indeterminate={isSomeAccountsPageSelected}
+                        onChange={handleToggleSelectAllAccountsPage}
+                        title="Select all on this page"
+                      />
+                    </th>
+                  )}
+                  {activeColumns.map((col) => (
+                    <th
+                      key={col.id}
+                      className={`px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap ${col.id.toLowerCase() === 'actions' ? 'text-right' : 'text-left'
+                        }`}
+                    >
+                      {col.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedAccounts.map((account) => {
+                  const TypeIcon = UTILITY_ICONS[account.utilityType] || Zap;
+                  const color = UTILITY_COLORS[account.utilityType] || '#e8c97a';
+                  const sc = STATUS_CONFIG[account.status] || STATUS_CONFIG.active;
+                  return (
+                    <tr
+                      key={account.id}
+                      className={`border-t border-border cursor-pointer transition-colors ${selectedAccountIds.includes(account.id) ? 'bg-[#e8c97a]/5' : ''}`}
+                      onMouseEnter={(e) =>
                       (e.currentTarget.style.background = selectedAccountIds.includes(account.id)
                         ? 'rgba(232,201,122,0.08)'
                         : 'var(--surface2)')
-                    }
-                    onMouseLeave={(e) =>
+                      }
+                      onMouseLeave={(e) =>
                       (e.currentTarget.style.background = selectedAccountIds.includes(account.id)
                         ? 'rgba(232,201,122,0.05)'
                         : 'transparent')
-                    }
-                    onClick={() => setSelectedAccount(account)}
-                  >
-                    {hasDeleteAccess && (
-                      <td className="px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}>
-                        <TableCheckbox
-                          checked={selectedAccountIds.includes(account.id)}
-                          onChange={() => handleToggleAccountSelect(account.id)}
-                          title={`Select ${account.property} - ${account.utilityType}`}
-                        />
-                      </td>
-                    )}
-                    {activeColumns.map((col) => {
-                      const colKey = col.id.toLowerCase();
-                      if (colKey === 'property') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3 font-medium text-sm whitespace-nowrap"
-                          >
-                            {account.property}
-                          </td>
-                        );
                       }
-                      if (colKey === 'utilitytype' || colKey === 'type') {
-                        return (
-                          <td key={col.id} className="px-4 py-3">
-                            <div className="flex items-center gap-1.5">
-                              <TypeIcon size={13} style={{ color }} />
-                              <span className="text-sm font-medium" style={{ color }}>
-                                {account.utilityType}
-                              </span>
-                            </div>
-                          </td>
-                        );
-                      }
-                      if (colKey === 'supplier') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap"
-                          >
-                            {account.supplier}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'accountnumber' || colKey === 'accountno') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3 text-xs font-mono text-muted-foreground whitespace-nowrap"
-                          >
-                            {account.accountNumber}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'meterreference' || colKey === 'meter') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3 text-xs text-muted-foreground max-w-48 truncate"
-                          >
-                            {account.meterReference}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'contractend') {
-                        return (
-                          <td key={col.id} className="px-4 py-3 text-sm whitespace-nowrap">
-                            {fmtDate(account.contractEnd)}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'annualcost') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3 text-sm font-medium whitespace-nowrap"
-                          >
-                            {fmt(account.annualCost)}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'monthlycost') {
-                        return (
-                          <td key={col.id} className="px-4 py-3 text-sm whitespace-nowrap">
-                            {fmt(account.monthlyCost)}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'tariffrate' || colKey === 'tariff') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3 text-xs text-muted-foreground max-w-40 truncate"
-                          >
-                            {account.tariffRate}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'status') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {isViewer ? (
-                              <span
-                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold capitalize select-none"
-                                style={{
-                                  background: sc.bg,
-                                  color: sc.color,
-                                  border: `1px solid ${sc.color}33`,
-                                }}
-                              >
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full"
-                                  style={{ background: sc.color }}
-                                />
-                                {account.status.replace('-', ' ')}
-                              </span>
-                            ) : (
-                              <CustomDropdown
-                                size="sm"
-                                variant="pill"
-                                value={account.status}
-                                onChange={(val) =>
-                                  handleStatusChange(account.id, val as UtilityStatus)
-                                }
-                                options={[
-                                  { value: 'active', label: 'Active', color: '#3dd68c' },
-                                  {
-                                    value: 'expiring-soon',
-                                    label: 'Expiring Soon',
-                                    color: '#f59e0b',
-                                  },
-                                  { value: 'expired', label: 'Expired', color: '#f43f5e' },
-                                  { value: 'incomplete', label: 'Incomplete', color: '#94a3b8' },
-                                ]}
-                                style={{
-                                  background: sc.bg,
-                                  color: sc.color,
-                                  border: `1px solid ${sc.color}33`,
-                                }}
-                              />
-                            )}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'flags') {
-                        return (
-                          <td key={col.id} className="px-4 py-3">
-                            {account.flags && account.flags.length > 0 && (
-                              <div className="flex items-center gap-1">
-                                <AlertTriangle size={12} className="text-amber-400 flex-shrink-0" />
-                                <span className="text-xs text-amber-400">
-                                  {account.flags.length} flag{account.flags.length > 1 ? 's' : ''}
+                      onClick={() => setSelectedAccount(account)}
+                    >
+                      {hasDeleteAccess && (
+                        <td className="px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <TableCheckbox
+                            checked={selectedAccountIds.includes(account.id)}
+                            onChange={() => handleToggleAccountSelect(account.id)}
+                            title={`Select ${account.property} - ${account.utilityType}`}
+                          />
+                        </td>
+                      )}
+                      {activeColumns.map((col) => {
+                        const colKey = col.id.toLowerCase();
+                        if (colKey === 'property') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 font-medium text-sm whitespace-nowrap"
+                            >
+                              {account.property}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'utilitytype' || colKey === 'type') {
+                          return (
+                            <td key={col.id} className="px-4 py-3">
+                              <div className="flex items-center gap-1.5">
+                                <TypeIcon size={13} style={{ color }} />
+                                <span className="text-sm font-medium" style={{ color }}>
+                                  {account.utilityType}
                                 </span>
                               </div>
-                            )}
-                          </td>
-                        );
-                      }
-                      if (colKey === 'document' || colKey === 'attachment') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <DocumentTableCell
-                              documentName={(account as any).documentName || (account as any).document || (account as any).billDocument}
-                              documentUrl={(account as any).documentUrl}
-                            />
-                          </td>
-                        );
-                      }
-                      if (colKey === 'actions') {
-                        return (
-                          <td
-                            key={col.id}
-                            className="px-4 py-3 text-right"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-                              <button
-                                type="button"
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors hover:bg-surface2 cursor-pointer"
-                                style={{
-                                  background: 'rgba(232,201,122,0.12)',
-                                  color: 'var(--primary)',
-                                  border: '1px solid rgba(232,201,122,0.25)',
-                                }}
-                                title="View Details"
-                                onClick={() => setSelectedAccount(account)}
-                              >
-                                <Eye size={12} />
-                                View
-                              </button>
-                              {hasWriteAccess && (
+                            </td>
+                          );
+                        }
+                        if (colKey === 'supplier') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap"
+                            >
+                              {account.supplier || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'accountnumber' || colKey === 'accountno') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-xs font-mono text-muted-foreground whitespace-nowrap"
+                            >
+                              {account.accountNumber || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'meterreference' || colKey === 'meter') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-xs text-muted-foreground max-w-48 truncate"
+                              title={account.meterReference || '—'}
+                            >
+                              {account.meterReference || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'contractstart') {
+                          return (
+                            <td key={col.id} className="px-4 py-3 text-sm whitespace-nowrap text-muted-foreground">
+                              {fmtDate(account.contractStart)}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'contractend') {
+                          return (
+                            <td key={col.id} className="px-4 py-3 text-sm whitespace-nowrap">
+                              {fmtDate(account.contractEnd)}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'annualcost') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-sm font-medium whitespace-nowrap"
+                            >
+                              {fmt(account.annualCost)}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'monthlycost') {
+                          return (
+                            <td key={col.id} className="px-4 py-3 text-sm whitespace-nowrap">
+                              {fmt(account.monthlyCost)}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'tariffrate' || colKey === 'tariff') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-xs text-muted-foreground max-w-44 truncate"
+                              title={account.tariffRate || '—'}
+                            >
+                              {account.tariffRate || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'portallogin') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-xs text-muted-foreground max-w-40 truncate"
+                              title={account.portalLogin || '—'}
+                            >
+                              {account.portalLogin || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'supplierphone' || colKey === 'phone') {
+                          const ph = account.supplierPhone || (account as any).phone || '';
+                          return (
+                            <td key={col.id} className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
+                              {ph || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'supplieremail' || colKey === 'email') {
+                          const em = account.supplierEmail || (account as any).email || '';
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-xs text-muted-foreground max-w-44 truncate"
+                              title={em || '—'}
+                            >
+                              {em || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'status') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {isViewer ? (
+                                <span
+                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold capitalize select-none"
+                                  style={{
+                                    background: sc.bg,
+                                    color: sc.color,
+                                    border: `1px solid ${sc.color}33`,
+                                  }}
+                                >
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full"
+                                    style={{ background: sc.color }}
+                                  />
+                                  {account.status.replace('-', ' ')}
+                                </span>
+                              ) : (
+                                <CustomDropdown
+                                  size="sm"
+                                  variant="pill"
+                                  value={account.status}
+                                  onChange={(val) =>
+                                    handleStatusChange(account.id, val as UtilityStatus)
+                                  }
+                                  options={[
+                                    { value: 'active', label: 'Active', color: '#3dd68c' },
+                                    {
+                                      value: 'expiring-soon',
+                                      label: 'Expiring Soon',
+                                      color: '#f59e0b',
+                                    },
+                                    { value: 'expired', label: 'Expired', color: '#f43f5e' },
+                                    { value: 'flagged', label: 'Flagged', color: '#f97316' },
+                                    { value: 'incomplete', label: 'Incomplete', color: '#94a3b8' },
+                                  ]}
+                                  style={{
+                                    background: sc.bg,
+                                    color: sc.color,
+                                    border: `1px solid ${sc.color}33`,
+                                  }}
+                                />
+                              )}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'notes') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-xs text-muted-foreground max-w-[220px] truncate"
+                              title={account.notes || '—'}
+                            >
+                              {account.notes || '—'}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'flags') {
+                          const flagList = Array.isArray(account.flags) ? account.flags : [];
+                          return (
+                            <td key={col.id} className="px-4 py-3">
+                              {flagList.length > 0 ? (
+                                <div className="flex items-center gap-1">
+                                  <AlertTriangle size={12} className="text-amber-400 flex-shrink-0" />
+                                  <span className="text-xs text-amber-400">
+                                    {flagList.length} flag{flagList.length > 1 ? 's' : ''}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground text-xs">—</span>
+                              )}
+                            </td>
+                          );
+                        }
+                        if (colKey === 'document' || colKey === 'attachment') {
+                          const accountDocs = getRecordDocuments(account);
+                          const docName = accountDocs[0]?.name || '';
+                          const docUrl = accountDocs[0]?.url || '';
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <DocumentTableCell
+                                documentName={docName}
+                                documentUrl={docUrl}
+                                documents={accountDocs}
+                                onView={() =>
+                                  setViewingDocument({
+                                    name: docName || 'Utility Document',
+                                    url: docUrl || undefined,
+                                    documents: accountDocs,
+                                    property: account.property,
+                                    utilityType: account.utilityType,
+                                    supplier: account.supplier,
+                                    notes: account.notes,
+                                  })
+                                }
+                              />
+                            </td>
+                          );
+                        }
+                        if (colKey === 'actions') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-4 py-3 text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                                 <button
                                   type="button"
-                                  className="p-1.5 rounded-lg border border-border hover:bg-surface2 transition-colors text-muted-foreground hover:text-primary cursor-pointer"
-                                  title="Edit Utility Account"
-                                  onClick={() => handleOpenEdit(account)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors hover:bg-surface2 cursor-pointer"
+                                  style={{
+                                    background: 'rgba(232,201,122,0.12)',
+                                    color: 'var(--primary)',
+                                    border: '1px solid rgba(232,201,122,0.25)',
+                                  }}
+                                  title="View Details"
+                                  onClick={() => setSelectedAccount(account)}
                                 >
-                                  <Edit2 size={13} />
+                                  <Eye size={12} />
+                                  View
                                 </button>
-                              )}
-                              {hasDeleteAccess && (
-                                <button
-                                  type="button"
-                                  className="p-1.5 rounded-lg border border-rose-500/20 hover:bg-rose-500/15 text-rose-400 transition-colors cursor-pointer"
-                                  title="Delete Utility Account"
-                                  onClick={() => setAccountToDelete(account)}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        );
-                      }
+                                {hasWriteAccess && (
+                                  <button
+                                    type="button"
+                                    className="p-1.5 rounded-lg border border-border hover:bg-surface2 transition-colors text-muted-foreground hover:text-primary cursor-pointer"
+                                    title="Edit Utility Account"
+                                    onClick={() => handleOpenEdit(account)}
+                                  >
+                                    <Edit2 size={13} />
+                                  </button>
+                                )}
+                                {hasDeleteAccess && (
+                                  <button
+                                    type="button"
+                                    className="p-1.5 rounded-lg border border-rose-500/20 hover:bg-rose-500/15 text-rose-400 transition-colors cursor-pointer"
+                                    title="Delete Utility Account"
+                                    onClick={() => setAccountToDelete(account)}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        }
 
-                      // Dynamic custom columns
-                      const val = (account as any)[col.id] ?? (account as any)[colKey];
-                      return (
-                        <td
-                          key={col.id}
-                          className="px-4 py-3 text-sm text-foreground whitespace-nowrap"
-                        >
-                          {val !== undefined && val !== null && String(val).trim() !== ''
-                            ? String(val)
-                            : '—'}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                        // Dynamic custom columns
+                        const val = (account as any)[col.id] ?? (account as any)[colKey];
+                        return (
+                          <td
+                            key={col.id}
+                            className="px-4 py-3 text-sm text-foreground whitespace-nowrap"
+                          >
+                            {val !== undefined && val !== null && String(val).trim() !== ''
+                              ? String(val)
+                              : '—'}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
           <LoadingPagination
             currentPage={currentPage}
@@ -1689,8 +1782,8 @@ export default function UtilitiesRegisterClient() {
               <div>
                 <div className="flex items-center gap-2 mb-1">
                   {(() => {
-                    const TypeIcon = UTILITY_ICONS[selectedAccount.utilityType];
-                    const color = UTILITY_COLORS[selectedAccount.utilityType];
+                    const TypeIcon = UTILITY_ICONS[selectedAccount.utilityType] || Zap;
+                    const color = UTILITY_COLORS[selectedAccount.utilityType] || '#e8c97a';
                     return (
                       <div className="flex items-center gap-1.5">
                         <TypeIcon size={14} style={{ color }} />
@@ -1709,6 +1802,7 @@ export default function UtilitiesRegisterClient() {
                       { value: 'active', label: 'Active', color: '#3dd68c' },
                       { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                       { value: 'expired', label: 'Expired', color: '#f43f5e' },
+                      { value: 'flagged', label: 'Flagged', color: '#f97316' },
                       { value: 'incomplete', label: 'Incomplete', color: '#94a3b8' },
                     ]}
                     style={{
@@ -1731,15 +1825,15 @@ export default function UtilitiesRegisterClient() {
             </div>
             <div className="p-6 grid grid-cols-2 gap-4">
               {[
-                ['Account Number', selectedAccount.accountNumber],
-                ['Meter Reference', selectedAccount.meterReference],
-                ['Supplier Phone', selectedAccount.supplierPhone],
-                ['Supplier Email', selectedAccount.supplierEmail],
+                ['Account Number', selectedAccount.accountNumber || '—'],
+                ['Meter Reference', selectedAccount.meterReference || '—'],
+                ['Supplier Phone', selectedAccount.supplierPhone || (selectedAccount as any).phone || '—'],
+                ['Supplier Email', selectedAccount.supplierEmail || (selectedAccount as any).email || '—'],
                 ['Contract Start', fmtDate(selectedAccount.contractStart)],
                 ['Contract End', fmtDate(selectedAccount.contractEnd)],
                 ['Annual Cost', fmt(selectedAccount.annualCost)],
                 ['Monthly Cost', fmt(selectedAccount.monthlyCost)],
-                ['Portal Login', selectedAccount.portalLogin],
+                ['Portal Login', selectedAccount.portalLogin || '—'],
               ].map(([label, value]) => (
                 <div key={label} className="flex flex-col gap-0.5">
                   <span className="text-xs text-muted-foreground">{label}</span>
@@ -1748,10 +1842,47 @@ export default function UtilitiesRegisterClient() {
               ))}
               <div className="col-span-2 flex flex-col gap-0.5">
                 <span className="text-xs text-muted-foreground">Tariff / Rate</span>
-                <span className="text-sm font-medium">{selectedAccount.tariffRate}</span>
+                <span className="text-sm font-medium">{selectedAccount.tariffRate || '—'}</span>
               </div>
+              {(() => {
+                const accountDocs = getRecordDocuments(selectedAccount);
+                return (
+                  <div className="col-span-2 space-y-2">
+                    <span className="text-xs text-muted-foreground block">
+                      Documents ({accountDocs.length})
+                    </span>
+                    {accountDocs.length === 0 ? (
+                      <div
+                        className="p-3 rounded-xl border border-border/60 text-sm text-muted-foreground"
+                        style={{ background: 'var(--surface2)' }}
+                      >
+                        —
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {accountDocs.map((doc, idx) => (
+                          <div
+                            key={doc.id || `${doc.name}-${idx}`}
+                            className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-border/60"
+                            style={{ background: 'var(--surface2)' }}
+                          >
+                            <span className="text-sm font-medium truncate">{doc.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => openDocumentInNewTab(doc.url || undefined, doc.name || 'Utility Document')}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-semibold flex-shrink-0 cursor-pointer"
+                            >
+                              <Eye size={12} /> View Document
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
-            {selectedAccount.flags && selectedAccount.flags.length > 0 && (
+            {Array.isArray(selectedAccount.flags) && selectedAccount.flags.length > 0 && (
               <div className="px-6 pb-4">
                 <div className="text-xs text-muted-foreground mb-2">Action Flags</div>
                 <div className="flex flex-col gap-1.5">
@@ -1768,14 +1899,12 @@ export default function UtilitiesRegisterClient() {
                 </div>
               </div>
             )}
-            {selectedAccount.notes && (
-              <div className="px-6 pb-6">
-                <div className="text-xs text-muted-foreground mb-1">Notes</div>
-                <div className="text-sm p-3 rounded-lg" style={{ background: 'var(--surface2)' }}>
-                  {selectedAccount.notes}
-                </div>
+            <div className="px-6 pb-6">
+              <div className="text-xs text-muted-foreground mb-1">Notes</div>
+              <div className="text-sm p-3 rounded-lg" style={{ background: 'var(--surface2)' }}>
+                {selectedAccount.notes || '—'}
               </div>
-            )}
+            </div>
             <div
               className="flex items-center justify-between gap-2 p-6 border-t border-border"
               style={{ background: 'var(--surface2)' }}
@@ -1999,6 +2128,7 @@ export default function UtilitiesRegisterClient() {
                       { value: 'active', label: 'Active', color: '#3dd68c' },
                       { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                       { value: 'expired', label: 'Expired', color: '#f43f5e' },
+                      { value: 'flagged', label: 'Flagged', color: '#f97316' },
                       { value: 'incomplete', label: 'Incomplete', color: '#94a3b8' },
                     ]}
                   />
@@ -2015,22 +2145,18 @@ export default function UtilitiesRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Attach Utility Bill / Contract / Agreement (Optional)"
+                    label="Attach Utility Bills / Contracts / Agreements (Optional)"
+                    documents={formData.documents}
                     documentName={formData.documentName}
-                    onUpload={({ name, url, size }) =>
+                    documentUrl={formData.documentUrl}
+                    documentSize={formData.documentSize}
+                    onDocumentsChange={(docs) =>
                       setFormData({
                         ...formData,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      })
-                    }
-                    onRemove={() =>
-                      setFormData({
-                        ...formData,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       })
                     }
                   />
@@ -2187,6 +2313,7 @@ export default function UtilitiesRegisterClient() {
                       { value: 'active', label: 'Active', color: '#3dd68c' },
                       { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                       { value: 'expired', label: 'Expired', color: '#f43f5e' },
+                      { value: 'flagged', label: 'Flagged', color: '#f97316' },
                       { value: 'incomplete', label: 'Incomplete', color: '#94a3b8' },
                     ]}
                   />
@@ -2225,11 +2352,11 @@ export default function UtilitiesRegisterClient() {
                   </label>
                   <input
                     type="number"
-                    value={editingAccount.annualCost}
+                    value={editingAccount.annualCost ?? ''}
                     onChange={(e) =>
                       setEditingAccount({
                         ...editingAccount,
-                        annualCost: Number(e.target.value) || 0,
+                        annualCost: e.target.value === '' ? null : Number(e.target.value),
                       })
                     }
                     className="rounded-lg border border-border px-3 py-2 text-sm outline-none"
@@ -2242,11 +2369,11 @@ export default function UtilitiesRegisterClient() {
                   </label>
                   <input
                     type="number"
-                    value={editingAccount.monthlyCost}
+                    value={editingAccount.monthlyCost ?? ''}
                     onChange={(e) =>
                       setEditingAccount({
                         ...editingAccount,
-                        monthlyCost: Number(e.target.value) || 0,
+                        monthlyCost: e.target.value === '' ? null : Number(e.target.value),
                       })
                     }
                     className="rounded-lg border border-border px-3 py-2 text-sm outline-none"
@@ -2311,22 +2438,19 @@ export default function UtilitiesRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Attach Utility Bill / Contract / Agreement (Optional)"
+                    label="Attach Utility Bills / Contracts / Agreements (Optional)"
+                    documents={getRecordDocuments(editingAccount)}
                     documentName={(editingAccount as any).documentName || (editingAccount as any).document || (editingAccount as any).billDocument || ''}
-                    onUpload={({ name, url, size }) =>
+                    documentUrl={(editingAccount as any).documentUrl}
+                    documentSize={(editingAccount as any).documentSize}
+                    onDocumentsChange={(docs) =>
                       setEditingAccount({
                         ...editingAccount,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      } as any)
-                    }
-                    onRemove={() =>
-                      setEditingAccount({
-                        ...editingAccount,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        document: docs[0]?.name || '',
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       } as any)
                     }
                   />
@@ -2892,6 +3016,147 @@ export default function UtilitiesRegisterClient() {
         confirmButtonText={`Delete ${selectedAccountIds.length} Accounts`}
         isDeleting={isBulkDeletingAccounts}
       />
+
+      {/* Document Viewer Modal */}
+      {viewingDocument && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 samko-modal-overlay"
+          onClick={() => setViewingDocument(null)}
+        >
+          <div
+            className="rounded-2xl border border-border-strong w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl samko-modal-card"
+            style={{ background: 'var(--card)', borderColor: 'var(--border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-start justify-between p-5 border-b border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-amber-500/15 text-amber-400 border border-amber-500/25 flex-shrink-0">
+                  <FileText size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-head font-bold text-base text-foreground">
+                    Utility Document
+                  </h3>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {viewingDocument.property || '—'} · {viewingDocument.utilityType || '—'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="text-muted-foreground hover:text-foreground text-xl font-bold px-2 py-1 rounded hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 flex flex-col gap-3 flex-1 overflow-y-auto">
+              {(() => {
+                const viewDocs =
+                  viewingDocument.documents && viewingDocument.documents.length > 0
+                    ? viewingDocument.documents
+                    : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                return (
+                  <div className="p-3.5 rounded-xl border border-border/60 space-y-2" style={{ background: 'var(--surface2)' }}>
+                    <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                      Document References / Files ({viewDocs.length})
+                    </div>
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {viewDocs.map((doc, idx) => (
+                        <div
+                          key={doc.id || `${doc.name}-${idx}`}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border/50 bg-surface/60"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-foreground break-words">
+                              {doc.name}
+                            </div>
+                            {doc.size && (
+                              <div className="text-[10px] font-mono text-muted-foreground">
+                                {doc.size}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview({
+                                documents: viewDocs,
+                                initialIndex: idx,
+                                url: doc.url,
+                                name: doc.name || 'Document',
+                                subtitle: `${viewingDocument.property || 'Property'} · ${viewingDocument.utilityType || ''}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold flex-shrink-0 cursor-pointer"
+                            style={{ background: 'var(--primary)', color: '#000' }}
+                          >
+                            <Eye size={11} /> Open
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+              <div className="p-3 rounded-xl border border-border/60" style={{ background: 'var(--surface2)' }}>
+                <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                  Supplier
+                </div>
+                <div className="text-xs font-medium text-foreground">
+                  {viewingDocument.supplier || '—'}
+                </div>
+              </div>
+              {viewingDocument.notes && (
+                <div className="p-3 rounded-xl border border-border/60" style={{ background: 'var(--surface2)' }}>
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+                    Notes / Flags
+                  </div>
+                  <div className="text-xs text-muted-foreground leading-relaxed">
+                    {viewingDocument.notes}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div
+              className="flex items-center justify-end gap-2 p-4 border-t border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-border cursor-pointer"
+                style={{ background: 'var(--surface)', color: 'var(--text2)' }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const viewDocs =
+                    viewingDocument.documents && viewingDocument.documents.length > 0
+                      ? viewingDocument.documents
+                      : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                  openDocumentPreview({
+                    documents: viewDocs,
+                    initialIndex: 0,
+                    url: viewDocs[0]?.url || viewingDocument.url,
+                    name: viewDocs[0]?.name || viewingDocument.name,
+                    subtitle: `${viewingDocument.property || 'Property'} · ${viewingDocument.utilityType || ''}`,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                style={{ background: 'var(--primary)', color: '#000' }}
+              >
+                <Eye size={13} /> Open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

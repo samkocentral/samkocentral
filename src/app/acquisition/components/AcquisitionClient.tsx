@@ -1681,10 +1681,10 @@ export default function AcquisitionClient() {
                   type="button"
                   onClick={() => openDocumentInNewTab(previewFileModal.dataUrl, previewFileModal.name)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-black hover:bg-primary/90 transition-all cursor-pointer shadow-sm active:scale-95"
-                  title="Open full document in a new browser tab"
+                  title="Open document in preview dialog"
                 >
                   <ExternalLink size={13} />
-                  <span>Open in New Tab</span>
+                  <span>Open Preview</span>
                 </button>
                 <button
                   type="button"

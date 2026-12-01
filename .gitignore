@@ -4,7 +4,11 @@ package-lock.json
 
 # Next.js build output
 .next/
+.next-verify/
 out/
+
+# Local scratch files
+scratch/
 
 # Production build
 build/

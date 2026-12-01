@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import Icon from '@/components/ui/AppIcon';
 import CustomDropdown from '@/components/ui/CustomDropdown';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { openDocumentInNewTab, openDocumentPreview, AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/authContext';
@@ -48,7 +48,14 @@ import BulkActionBar from '@/components/ui/BulkActionBar';
 import ConfirmDeleteModal from '@/components/modals/ConfirmDeleteModal';
 import { getLiveProperties } from '@/hooks/useLiveProperties';
 
-type ContractStatus = 'active' | 'expiring-soon' | 'expired' | 'pending' | 'terminated';
+type ContractStatus =
+  | 'active'
+  | 'expiring-soon'
+  | 'expired'
+  | 'pending'
+  | 'incomplete'
+  | 'under-review'
+  | 'terminated';
 
 interface Contract {
   id: string;
@@ -62,9 +69,9 @@ interface Contract {
   endDate: string;
   renewalDate: string;
   noticePeriod: string;
-  autoRenew: boolean;
-  contractValue: number;
-  monthlyCost: number;
+  autoRenew: boolean | null;
+  contractValue: number | null;
+  monthlyCost: number | null;
   paymentFrequency: string;
   contractOwner: string;
   supplierContact: string;
@@ -74,6 +81,10 @@ interface Contract {
   status: ContractStatus;
   notes?: string;
   portal?: 'propco' | 'opco';
+  document?: string;
+  documentName?: string;
+  documentUrl?: string;
+  documents?: AttachedDocument[];
 }
 
 const CONTRACT_CATEGORIES = [
@@ -187,60 +198,97 @@ const STATUS_CONFIG: Record<ContractStatus, { label: string; bg: string; color: 
   'expiring-soon': { label: 'Expiring Soon', bg: 'rgba(245,158,11,0.12)', color: '#f59e0b' },
   expired: { label: 'Expired', bg: 'rgba(244,63,94,0.12)', color: '#f43f5e' },
   pending: { label: 'Pending', bg: 'rgba(96,165,250,0.12)', color: '#60a5fa' },
+  incomplete: { label: 'Incomplete', bg: 'rgba(245,158,11,0.12)', color: '#f59e0b' },
+  'under-review': { label: 'Under Review', bg: 'rgba(167,139,250,0.12)', color: '#a78bfa' },
   terminated: { label: 'Terminated', bg: 'rgba(148,163,184,0.12)', color: '#94a3b8' },
 };
 
+function parseOptionalNum(val: any): number | null {
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'number') return isNaN(val) ? null : val;
+  if (typeof val === 'string') {
+    const t = val.trim();
+    if (!t) return null;
+    const cleaned = t.replace(/[^0-9.-]/g, '');
+    if (!cleaned) return null;
+    const n = parseFloat(cleaned);
+    return isNaN(n) ? null : n;
+  }
+  return null;
+}
+
 function normalizeContract(c: any): Contract {
-  const val = Number(c.contractValue ?? c.value ?? 0) || 0;
-  const mCost = Number(c.monthlyCost ?? (val > 0 ? Math.round(val / 12) : 0)) || 0;
-  const hotel = c.hotel || c.property || 'Crowne Plaza Kingston-south';
-  const start = c.startDate && !isNaN(new Date(c.startDate).getTime()) ? c.startDate : '2025-01-01';
-  const end = c.endDate && !isNaN(new Date(c.endDate).getTime()) ? c.endDate : '2026-12-31';
-  const renewal = c.renewalDate && !isNaN(new Date(c.renewalDate).getTime()) ? c.renewalDate : end;
+  const val = parseOptionalNum(c.contractValue) ?? parseOptionalNum(c.value);
+  const mCost = parseOptionalNum(c.monthlyCost);
+  const hotel = String(c.hotel || c.property || c.site || '').trim();
+  const start =
+    c.startDate && !isNaN(new Date(c.startDate).getTime()) ? String(c.startDate).trim() : '';
+  const end = c.endDate && !isNaN(new Date(c.endDate).getTime()) ? String(c.endDate).trim() : '';
+  const renewal =
+    c.renewalDate && !isNaN(new Date(c.renewalDate).getTime()) ? String(c.renewalDate).trim() : '';
+  const normalizedDocs = Array.isArray(c.documents)
+    ? getRecordDocuments({ documents: c.documents })
+    : getRecordDocuments(c);
+  const docName = normalizedDocs[0]?.name || '';
+  const docUrl = normalizedDocs[0]?.url || '';
 
   return {
+    ...c,
     id: String(c.id || c.contractId || Math.random()),
-    contractId: c.contractId || `CON-${c.id}`,
-    supplierName: c.supplierName || 'Supplier',
-    contractName: c.contractName || 'Service Agreement',
-    category: c.category || 'Maintenance & Servicing',
+    contractId: String(c.contractId || (c.id ? `CON-${c.id}` : '')).trim(),
+    supplierName: String(c.supplierName || c.supplier || '').trim(),
+    contractName: String(c.contractName || c.name || c.title || '').trim(),
+    category: String(c.category || c.contractCategory || '').trim(),
     hotel,
-    department: c.department || 'Operations',
+    department: String(c.department || '').trim(),
     startDate: start,
     endDate: end,
     renewalDate: renewal,
-    noticePeriod: c.noticePeriod || '30 days',
-    autoRenew: Boolean(c.autoRenew),
+    noticePeriod: String(c.noticePeriod || '').trim(),
+    autoRenew:
+      c.autoRenew === null || c.autoRenew === undefined || c.autoRenew === ''
+        ? null
+        : Boolean(c.autoRenew),
     contractValue: val,
     monthlyCost: mCost,
-    paymentFrequency: c.paymentFrequency || 'Monthly',
-    contractOwner: c.contractOwner || 'Marcus Webb',
-    supplierContact: c.supplierContact || 'Supplier Contact',
-    phone: c.phone || '+44 20 0000 0000',
-    email: c.email || 'info@supplier.co.uk',
-    sla: c.sla || 'Standard SLA Terms',
+    paymentFrequency: String(c.paymentFrequency || '').trim(),
+    contractOwner: String(c.contractOwner || '').trim(),
+    supplierContact: String(c.supplierContact || '').trim(),
+    phone: String(c.phone || '').trim(),
+    email: String(c.email || '').trim(),
+    sla: String(c.sla || '').trim(),
     status: (c.status as ContractStatus) || 'active',
-    notes: c.notes || '',
+    notes: String(c.notes || '').trim(),
+    document: docName,
+    documentName: docName,
+    documentUrl: docUrl,
+    documents: normalizedDocs,
+    portal: c.portal
+      ? String(c.portal).toLowerCase() === 'opco'
+        ? 'opco'
+        : 'propco'
+      : undefined,
   };
 }
 
-function daysUntil(dateStr?: string): number {
-  if (!dateStr) return 0;
+function daysUntil(dateStr?: string | null): number | null {
+  if (!dateStr) return null;
   const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return 0;
-  const now = new Date('2026-07-22');
+  if (isNaN(d.getTime())) return null;
+  const now = new Date();
   return Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-function formatDate(dateStr?: string): string {
+function formatDate(dateStr?: string | null): string {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
   if (isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-function fmt(n: number) {
-  return `£${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+function fmt(n: number | null | undefined) {
+  if (typeof n !== 'number' || isNaN(n)) return '—';
+  return `£${n.toLocaleString('en-GB', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
 function KPICard({
@@ -303,26 +351,53 @@ export default function ContractsRegisterClient() {
     dropdowns: cmsDropdowns,
   } = useDeepPageCms('contracts');
 
+  const DEFAULT_CONTRACT_COLUMNS = useMemo(
+    () => [
+      { id: 'supplierName', label: 'Supplier Name', visible: true, order: 1 },
+      { id: 'contractName', label: 'Contract Name', visible: true, order: 2 },
+      { id: 'category', label: 'Contract Category', visible: true, order: 3 },
+      { id: 'hotel', label: 'Property / Hotel Site', visible: true, order: 4 },
+      { id: 'department', label: 'Department', visible: true, order: 5 },
+      { id: 'startDate', label: 'Start Date', visible: true, order: 6 },
+      { id: 'endDate', label: 'End Date', visible: true, order: 7 },
+      { id: 'renewalDate', label: 'Renewal Date', visible: true, order: 8 },
+      { id: 'noticePeriod', label: 'Notice Period', visible: true, order: 9 },
+      { id: 'contractValue', label: 'Contract Value (£)', visible: true, order: 10 },
+      { id: 'monthlyCost', label: 'Monthly Cost (£)', visible: true, order: 11 },
+      { id: 'paymentFrequency', label: 'Payment Frequency', visible: true, order: 12 },
+      { id: 'contractOwner', label: 'Contract Owner', visible: true, order: 13 },
+      { id: 'supplierContact', label: 'Supplier Contact', visible: true, order: 14 },
+      { id: 'phone', label: 'Phone', visible: true, order: 15 },
+      { id: 'email', label: 'Email', visible: true, order: 16 },
+      { id: 'autoRenew', label: 'Auto Renew', visible: true, order: 17 },
+      { id: 'status', label: 'Contract Status', visible: true, order: 18 },
+      { id: 'sla', label: 'SLA Terms', visible: true, order: 19 },
+      { id: 'notes', label: 'Notes', visible: true, order: 20 },
+      { id: 'document', label: 'Document', visible: true, order: 21 },
+      { id: 'actions', label: 'Actions', visible: true, order: 22 },
+    ],
+    []
+  );
+
   const activeColumns = useMemo(() => {
+    const defaultMap = new Map(DEFAULT_CONTRACT_COLUMNS.map((dc) => [dc.id.toLowerCase(), dc]));
+    const excludedIds = new Set(['contractid', 'id', 'daysleft']);
     let cols: any[] = [];
     if (cmsColumns && cmsColumns.length > 0) {
-      cols = [...cmsColumns].filter((c) => c.visible !== false);
+      const cmsById = new Map(cmsColumns.map((c: any) => [c.id.toLowerCase(), c]));
+      const standardCols = DEFAULT_CONTRACT_COLUMNS.filter((dc) => {
+        const cmsMatch = cmsById.get(dc.id.toLowerCase());
+        return cmsMatch ? cmsMatch.visible !== false : true;
+      });
+      const customCols = cmsColumns.filter(
+        (c: any) =>
+          c.visible !== false &&
+          !defaultMap.has(c.id.toLowerCase()) &&
+          !excludedIds.has(c.id.toLowerCase())
+      );
+      cols = [...standardCols, ...customCols];
     } else {
-      cols = [
-        { id: 'contractId', label: 'ID', visible: true, order: 1 },
-        { id: 'contractName', label: 'Contract', visible: true, order: 2 },
-        { id: 'supplierName', label: 'Supplier', visible: true, order: 3 },
-        { id: 'category', label: 'Category', visible: true, order: 4 },
-        { id: 'hotel', label: 'Property', visible: true, order: 5 },
-        { id: 'contractValue', label: 'Value', visible: true, order: 6 },
-        { id: 'endDate', label: 'End Date', visible: true, order: 7 },
-        { id: 'daysLeft', label: 'Days Left', visible: true, order: 8 },
-        { id: 'autoRenew', label: 'Auto Renew', visible: true, order: 9 },
-        { id: 'contractOwner', label: 'Owner', visible: true, order: 10 },
-        { id: 'status', label: 'Status', visible: true, order: 11 },
-        { id: 'document', label: 'Document', visible: true, order: 12 },
-        { id: 'actions', label: 'Actions', visible: true, order: 13 },
-      ];
+      cols = DEFAULT_CONTRACT_COLUMNS;
     }
 
     const nonActions = cols
@@ -351,7 +426,7 @@ export default function ContractsRegisterClient() {
     };
 
     return [...nonActions, docCol, actionsCol];
-  }, [cmsColumns]);
+  }, [cmsColumns, DEFAULT_CONTRACT_COLUMNS]);
 
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -375,17 +450,10 @@ export default function ContractsRegisterClient() {
             localStorage.removeItem('samko_contracts_data');
           }
         }
-      } catch {}
+      } catch { }
     }
-    if (cmsItems && cmsItems.length > 0) return (cmsItems as any).map(normalizeContract);
     return MOCK_CONTRACTS.map(normalizeContract);
   });
-
-  useEffect(() => {
-    if (cmsItems && cmsItems.length > 0) {
-      setContracts((cmsItems as any).map(normalizeContract));
-    }
-  }, [cmsItems]);
   const [properties, setProperties] = useState<any[]>(() => getLiveProperties());
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'register' | 'suppliers' | 'renewals' | 'slas'>(
@@ -416,6 +484,16 @@ export default function ContractsRegisterClient() {
   const [filterHotel, setFilterHotel] = useState<string[]>([]);
   const [filterCategory, setFilterCategory] = useState<string[]>([]);
   const [selectedContract, setSelectedContract] = useState<Contract | null>(null);
+  const [viewingDocument, setViewingDocument] = useState<{
+    name: string;
+    url?: string;
+    documents?: AttachedDocument[];
+    contractId?: string;
+    contractName?: string;
+    supplierName?: string;
+    hotel?: string;
+    notes?: string;
+  } | null>(null);
   // Dynamic Categories state
   const [customCategories, setCustomCategories] = useState<string[]>(() => {
     if (typeof window !== 'undefined') {
@@ -425,7 +503,7 @@ export default function ContractsRegisterClient() {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) return parsed;
         }
-      } catch {}
+      } catch { }
     }
     return [];
   });
@@ -541,7 +619,7 @@ export default function ContractsRegisterClient() {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('samko_contract_categories', JSON.stringify(updatedCustom));
-      } catch {}
+      } catch { }
     }
     removeDropdownOptionByName('contracts', 'category', oldName);
     addDropdownOption('contracts', 'category', newName);
@@ -556,7 +634,7 @@ export default function ContractsRegisterClient() {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('samko_contracts_data', JSON.stringify(updatedContracts));
-      } catch {}
+      } catch { }
     }
     setEditingCat(null);
     toast.success(`Renamed category "${oldName}" to "${newName}"`);
@@ -633,6 +711,10 @@ export default function ContractsRegisterClient() {
     sla: 'Standard Support & Maintenance SLA',
     status: 'active' as ContractStatus,
     notes: '',
+    documentName: '',
+    documentUrl: '',
+    documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
   const fetchContractsData = useCallback(async () => {
@@ -646,7 +728,7 @@ export default function ContractsRegisterClient() {
         setContracts(res.data.map(normalizeContract));
         try {
           sessionStorage.setItem('samko_cache_contracts', JSON.stringify(res.data));
-        } catch {}
+        } catch { }
       } else {
         setContracts(MOCK_CONTRACTS.map(normalizeContract));
       }
@@ -667,6 +749,7 @@ export default function ContractsRegisterClient() {
 
   useEffect(() => {
     const handleDataChanged = (e: any) => {
+      if (e.detail?.localUpdated) return;
       if (e.detail?.type === 'contracts' || e.detail?.type === 'properties') {
         fetchContractsData();
       }
@@ -695,6 +778,8 @@ export default function ContractsRegisterClient() {
     { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
     { value: 'expired', label: 'Expired', color: '#f43f5e' },
     { value: 'pending', label: 'Pending', color: '#60a5fa' },
+    { value: 'incomplete', label: 'Incomplete', color: '#f59e0b' },
+    { value: 'under-review', label: 'Under Review', color: '#a78bfa' },
     { value: 'terminated', label: 'Terminated', color: '#94a3b8' },
   ]);
   const cmsHotelOptions = getDropdownOptions(
@@ -736,8 +821,8 @@ export default function ContractsRegisterClient() {
     const payload = normalizeContract({
       ...formData,
       contractId: tempId,
-      contractValue: Number(formData.contractValue) || 0,
-      monthlyCost: Number(formData.monthlyCost) || 0,
+      contractValue: formData.contractValue === '' ? null : Number(formData.contractValue),
+      monthlyCost: formData.monthlyCost === '' ? null : Number(formData.monthlyCost),
       portal: isOpCo ? 'opco' : 'propco',
     });
     try {
@@ -767,6 +852,10 @@ export default function ContractsRegisterClient() {
         sla: 'Standard Support & Maintenance SLA',
         status: 'active' as ContractStatus,
         notes: '',
+        documentName: '',
+        documentUrl: '',
+        documentSize: '',
+        documents: [],
       });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
@@ -789,8 +878,14 @@ export default function ContractsRegisterClient() {
   const handleOpenEdit = (contract: Contract) => {
     setEditFormData({
       ...contract,
-      contractValue: String(contract.contractValue || ''),
-      monthlyCost: String(contract.monthlyCost || ''),
+      contractValue:
+        contract.contractValue !== null && contract.contractValue !== undefined
+          ? String(contract.contractValue)
+          : '',
+      monthlyCost:
+        contract.monthlyCost !== null && contract.monthlyCost !== undefined
+          ? String(contract.monthlyCost)
+          : '',
     });
     setShowEditModal(true);
   };
@@ -801,8 +896,14 @@ export default function ContractsRegisterClient() {
     setSaving(true);
     const updated = normalizeContract({
       ...editFormData,
-      contractValue: Number(editFormData.contractValue) || 0,
-      monthlyCost: Number(editFormData.monthlyCost) || 0,
+      contractValue:
+        editFormData.contractValue === '' || editFormData.contractValue === null
+          ? null
+          : Number(editFormData.contractValue),
+      monthlyCost:
+        editFormData.monthlyCost === '' || editFormData.monthlyCost === null
+          ? null
+          : Number(editFormData.monthlyCost),
     });
     setContracts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     if (selectedContract && selectedContract.id === updated.id) {
@@ -819,7 +920,7 @@ export default function ContractsRegisterClient() {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('samko:data-changed', {
-            detail: { type: 'contracts', id: updated.id },
+            detail: { type: 'contracts', id: updated.id, localUpdated: true },
           })
         );
       }
@@ -873,21 +974,23 @@ export default function ContractsRegisterClient() {
       });
       return;
     }
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const newDoc = {
-      id: `doc-${Date.now()}`,
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    e.target.value = '';
+    const newDocs = files.map((file, idx) => ({
+      id: `doc-${Date.now()}-${idx}`,
       name: file.name,
-      size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+      size: file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`,
       date: new Date().toLocaleDateString('en-GB', {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
       }),
       type: file.name.split('.').pop() || 'pdf',
-    };
-    setDocumentsList((prev) => [newDoc, ...prev]);
-    toast.success(`Uploaded ${file.name}`);
+      url: URL.createObjectURL(file),
+    }));
+    setDocumentsList((prev) => [...newDocs, ...prev]);
+    toast.success(files.length === 1 ? `Uploaded ${files[0].name}` : `Uploaded ${files.length} documents`);
   };
 
   const accessibleContracts = useMemo(() => {
@@ -903,7 +1006,7 @@ export default function ContractsRegisterClient() {
   const expiringSoon = accessibleContracts.filter((c) => c.status === 'expiring-soon').length;
   const renewalsDue = accessibleContracts.filter((c) => {
     const d = daysUntil(c.renewalDate);
-    return !isNaN(d) && d >= 0 && d <= 90;
+    return d !== null && d >= 0 && d <= 90;
   }).length;
   const autoRenewCount = accessibleContracts.filter((c) => c.autoRenew).length;
   const totalValue = accessibleContracts
@@ -1079,9 +1182,9 @@ export default function ContractsRegisterClient() {
   const renewals = accessibleContracts
     .filter((c) => {
       const d = daysUntil(c.renewalDate);
-      return d >= 0 && d <= 120;
+      return d !== null && d >= 0 && d <= 120;
     })
-    .sort((a, b) => daysUntil(a.renewalDate) - daysUntil(b.renewalDate));
+    .sort((a, b) => (daysUntil(a.renewalDate) ?? 9999) - (daysUntil(b.renewalDate) ?? 9999));
 
   const handleExport = () => {
     const headers = [
@@ -1089,26 +1192,48 @@ export default function ContractsRegisterClient() {
       'Contract Name',
       'Supplier',
       'Category',
+      'Department',
       'Property',
       'Annual Value',
+      'Monthly Cost',
+      'Payment Frequency',
       'Start Date',
       'End Date',
       'Renewal Date',
-      'Status',
+      'Notice Period',
+      'Contract Owner',
+      'Supplier Contact',
+      'Phone',
+      'Email',
       'Auto Renew',
+      'SLA Terms',
+      'Status',
+      'Notes',
+      'Document',
     ];
     const rows = filtered.map((c) => [
-      `"${c.contractId}"`,
-      `"${c.contractName.replace(/"/g, '""')}"`,
-      `"${c.supplierName.replace(/"/g, '""')}"`,
-      `"${c.category}"`,
-      `"${c.hotel}"`,
-      c.contractValue,
-      `"${c.startDate}"`,
-      `"${c.endDate}"`,
-      `"${c.renewalDate}"`,
-      `"${c.status}"`,
-      c.autoRenew ? 'Yes' : 'No',
+      `"${c.contractId || ''}"`,
+      `"${(c.contractName || '').replace(/"/g, '""')}"`,
+      `"${(c.supplierName || '').replace(/"/g, '""')}"`,
+      `"${c.category || ''}"`,
+      `"${c.department || ''}"`,
+      `"${c.hotel || ''}"`,
+      c.contractValue ?? '',
+      c.monthlyCost ?? '',
+      `"${c.paymentFrequency || ''}"`,
+      `"${c.startDate || ''}"`,
+      `"${c.endDate || ''}"`,
+      `"${c.renewalDate || ''}"`,
+      `"${c.noticePeriod || ''}"`,
+      `"${c.contractOwner || ''}"`,
+      `"${c.supplierContact || ''}"`,
+      `"${c.phone || ''}"`,
+      `"${c.email || ''}"`,
+      c.autoRenew === null ? '' : c.autoRenew ? 'Yes' : 'No',
+      `"${(c.sla || '').replace(/"/g, '""')}"`,
+      `"${c.status || ''}"`,
+      `"${(c.notes || '').replace(/"/g, '""')}"`,
+      `"${c.documentName || c.document || ''}"`,
     ]);
     const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1327,9 +1452,8 @@ export default function ContractsRegisterClient() {
                     {activeColumns.map((col: any) => (
                       <th
                         key={col.id}
-                        className={`text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap ${
-                          col.id.toLowerCase() === 'actions' ? 'text-right' : ''
-                        }`}
+                        className={`text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap ${col.id.toLowerCase() === 'actions' ? 'text-right' : ''
+                          }`}
                       >
                         {col.label}
                       </th>
@@ -1345,18 +1469,18 @@ export default function ContractsRegisterClient() {
                         key={contract.id}
                         className={`border-t border-border cursor-pointer transition-colors ${selectedContractIds.includes(contract.id) ? 'bg-[#e8c97a]/5' : ''}`}
                         onMouseEnter={(e) =>
-                          (e.currentTarget.style.background = selectedContractIds.includes(
-                            contract.id
-                          )
-                            ? 'rgba(232,201,122,0.08)'
-                            : 'var(--surface2)')
+                        (e.currentTarget.style.background = selectedContractIds.includes(
+                          contract.id
+                        )
+                          ? 'rgba(232,201,122,0.08)'
+                          : 'var(--surface2)')
                         }
                         onMouseLeave={(e) =>
-                          (e.currentTarget.style.background = selectedContractIds.includes(
-                            contract.id
-                          )
-                            ? 'rgba(232,201,122,0.05)'
-                            : 'transparent')
+                        (e.currentTarget.style.background = selectedContractIds.includes(
+                          contract.id
+                        )
+                          ? 'rgba(232,201,122,0.05)'
+                          : 'transparent')
                         }
                         onClick={() => setSelectedContract(contract)}
                       >
@@ -1419,6 +1543,13 @@ export default function ContractsRegisterClient() {
                               </td>
                             );
                           }
+                          if (colKey === 'department') {
+                            return (
+                              <td key={col.id} className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
+                                {contract.department || '—'}
+                              </td>
+                            );
+                          }
                           if (colKey === 'hotel' || colKey === 'property') {
                             return (
                               <td
@@ -1435,27 +1566,56 @@ export default function ContractsRegisterClient() {
                                 key={col.id}
                                 className="px-4 py-3 text-sm font-medium whitespace-nowrap"
                               >
-                                {contract.contractValue > 0
-                                  ? fmt(contract.contractValue) + '/yr'
-                                  : 'Variable'}
+                                {contract.contractValue !== null &&
+                                  contract.contractValue !== undefined
+                                  ? `${fmt(contract.contractValue)}/yr`
+                                  : '—'}
                               </td>
                             );
                           }
                           if (colKey === 'monthlycost' || colKey === 'monthly') {
                             return (
                               <td key={col.id} className="px-4 py-3 text-sm whitespace-nowrap">
-                                {contract.monthlyCost > 0 ? fmt(contract.monthlyCost) : '—'}
+                                {contract.monthlyCost !== null && contract.monthlyCost !== undefined
+                                  ? fmt(contract.monthlyCost)
+                                  : '—'}
+                              </td>
+                            );
+                          }
+                          if (colKey === 'paymentfrequency') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap"
+                              >
+                                {contract.paymentFrequency || '—'}
+                              </td>
+                            );
+                          }
+                          if (colKey === 'startdate') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap"
+                              >
+                                {formatDate(contract.startDate)}
                               </td>
                             );
                           }
                           if (colKey === 'enddate') {
                             return (
                               <td key={col.id} className="px-4 py-3 text-sm whitespace-nowrap">
-                                {new Date(contract.endDate).toLocaleDateString('en-GB', {
-                                  day: 'numeric',
-                                  month: 'short',
-                                  year: 'numeric',
-                                })}
+                                {formatDate(contract.endDate)}
+                              </td>
+                            );
+                          }
+                          if (colKey === 'renewaldate') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap"
+                              >
+                                {formatDate(contract.renewalDate)}
                               </td>
                             );
                           }
@@ -1465,7 +1625,7 @@ export default function ContractsRegisterClient() {
                                 key={col.id}
                                 className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap"
                               >
-                                {contract.noticePeriod ? `${contract.noticePeriod} days` : '—'}
+                                {contract.noticePeriod || '—'}
                               </td>
                             );
                           }
@@ -1476,37 +1636,45 @@ export default function ContractsRegisterClient() {
                                 className="px-4 py-3 text-sm font-semibold whitespace-nowrap"
                                 style={{
                                   color:
-                                    days < 0
-                                      ? '#f43f5e'
-                                      : days <= 30
-                                        ? '#f59e0b'
-                                        : days <= 90
-                                          ? '#f97316'
-                                          : '#3dd68c',
+                                    days === null
+                                      ? 'var(--text-muted, #94a3b8)'
+                                      : days < 0
+                                        ? '#f43f5e'
+                                        : days <= 30
+                                          ? '#f59e0b'
+                                          : days <= 90
+                                            ? '#f97316'
+                                            : '#3dd68c',
                                 }}
                               >
-                                {days < 0
-                                  ? `${Math.abs(days)}d ago`
-                                  : days > 3000
-                                    ? '∞'
-                                    : `${days}d`}
+                                {days === null
+                                  ? '—'
+                                  : days < 0
+                                    ? `${Math.abs(days)}d ago`
+                                    : days > 3000
+                                      ? '∞'
+                                      : `${days}d`}
                               </td>
                             );
                           }
                           if (colKey === 'autorenew') {
                             return (
                               <td key={col.id} className="px-4 py-3 text-center">
-                                <span
-                                  className="text-xs font-semibold px-2 py-0.5 rounded-full"
-                                  style={{
-                                    background: contract.autoRenew
-                                      ? 'rgba(61,214,140,0.12)'
-                                      : 'rgba(148,163,184,0.12)',
-                                    color: contract.autoRenew ? '#3dd68c' : '#94a3b8',
-                                  }}
-                                >
-                                  {contract.autoRenew ? 'Yes' : 'No'}
-                                </span>
+                                {contract.autoRenew === null ? (
+                                  <span className="text-xs text-muted-foreground">—</span>
+                                ) : (
+                                  <span
+                                    className="text-xs font-semibold px-2 py-0.5 rounded-full"
+                                    style={{
+                                      background: contract.autoRenew
+                                        ? 'rgba(61,214,140,0.12)'
+                                        : 'rgba(148,163,184,0.12)',
+                                      color: contract.autoRenew ? '#3dd68c' : '#94a3b8',
+                                    }}
+                                  >
+                                    {contract.autoRenew ? 'Yes' : 'No'}
+                                  </span>
+                                )}
                               </td>
                             );
                           }
@@ -1516,7 +1684,49 @@ export default function ContractsRegisterClient() {
                                 key={col.id}
                                 className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap"
                               >
-                                {contract.contractOwner}
+                                {contract.contractOwner || '—'}
+                              </td>
+                            );
+                          }
+                          if (colKey === 'suppliercontact') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap"
+                              >
+                                {contract.supplierContact || '—'}
+                              </td>
+                            );
+                          }
+                          if (colKey === 'phone') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap"
+                              >
+                                {contract.phone || '—'}
+                              </td>
+                            );
+                          }
+                          if (colKey === 'email') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-xs text-muted-foreground max-w-44 truncate"
+                                title={contract.email || '—'}
+                              >
+                                {contract.email || '—'}
+                              </td>
+                            );
+                          }
+                          if (colKey === 'sla') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-xs text-muted-foreground max-w-44 truncate"
+                                title={contract.sla || '—'}
+                              >
+                                {contract.sla || '—'}
                               </td>
                             );
                           }
@@ -1567,6 +1777,8 @@ export default function ContractsRegisterClient() {
                                     },
                                     { value: 'expired', label: 'Expired', color: '#f43f5e' },
                                     { value: 'pending', label: 'Pending', color: '#60a5fa' },
+                                    { value: 'incomplete', label: 'Incomplete', color: '#f59e0b' },
+                                    { value: 'under-review', label: 'Under Review', color: '#a78bfa' },
                                     { value: 'terminated', label: 'Terminated', color: '#94a3b8' },
                                   ]}
                                   style={{
@@ -1578,7 +1790,21 @@ export default function ContractsRegisterClient() {
                               </td>
                             );
                           }
+                          if (colKey === 'notes') {
+                            return (
+                              <td
+                                key={col.id}
+                                className="px-4 py-3 text-xs text-muted-foreground max-w-[220px] truncate"
+                                title={contract.notes || '—'}
+                              >
+                                {contract.notes || '—'}
+                              </td>
+                            );
+                          }
                           if (colKey === 'document') {
+                            const contractDocs = getRecordDocuments(contract);
+                            const docName = contractDocs[0]?.name || '';
+                            const docUrl = contractDocs[0]?.url || '';
                             return (
                               <td
                                 key={col.id}
@@ -1586,16 +1812,20 @@ export default function ContractsRegisterClient() {
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <DocumentTableCell
-                                  documentName={
-                                    (contract as any).documentName ||
-                                    (contract as any).attachmentName ||
-                                    (contract as any).document ||
-                                    (contract as any).contractFile
-                                  }
-                                  documentUrl={
-                                    (contract as any).documentUrl ||
-                                    (contract as any).attachmentUrl ||
-                                    (contract as any).fileUrl
+                                  documentName={docName}
+                                  documentUrl={docUrl}
+                                  documents={contractDocs}
+                                  onView={() =>
+                                    setViewingDocument({
+                                      name: docName || 'Contract Document',
+                                      url: docUrl || undefined,
+                                      documents: contractDocs,
+                                      contractId: contract.contractId,
+                                      contractName: contract.contractName,
+                                      supplierName: contract.supplierName,
+                                      hotel: contract.hotel,
+                                      notes: contract.notes,
+                                    })
                                   }
                                 />
                               </td>
@@ -1699,8 +1929,10 @@ export default function ContractsRegisterClient() {
             style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}
           >
             {suppliers.map((s) => {
-              const supplierContracts = contracts.filter((c) => c.supplierName === s.supplierName);
-              const totalVal = supplierContracts.reduce((sum, c) => sum + c.contractValue, 0);
+              const supplierContracts = accessibleContracts.filter(
+                (c) => c.supplierName === s.supplierName
+              );
+              const totalVal = supplierContracts.reduce((sum, c) => sum + (c.contractValue || 0), 0);
               return (
                 <div
                   key={s.id}
@@ -1736,9 +1968,9 @@ export default function ContractsRegisterClient() {
                     </div>
                   </div>
                   <div className="text-xs text-muted-foreground mb-1">
-                    Contact: {s.supplierContact}
+                    Contact: {s.supplierContact || '—'}
                   </div>
-                  <div className="text-xs text-muted-foreground">{s.email}</div>
+                  <div className="text-xs text-muted-foreground">{s.email || '—'}</div>
                 </div>
               );
             })}
@@ -1758,7 +1990,7 @@ export default function ContractsRegisterClient() {
             ) : (
               <div className="flex flex-col gap-3">
                 {renewals.map((contract) => {
-                  const days = daysUntil(contract.renewalDate);
+                  const days = daysUntil(contract.renewalDate) ?? 0;
                   const sc = STATUS_CONFIG[contract.status] || STATUS_CONFIG.active;
                   return (
                     <div
@@ -1793,17 +2025,17 @@ export default function ContractsRegisterClient() {
                           {days}d until renewal
                         </div>
                         <div className="text-xs text-muted-foreground">
-                          Notice: {contract.noticePeriod}
+                          Notice: {contract.noticePeriod || '—'}
                         </div>
                       </div>
                       <div className="text-right flex-shrink-0">
                         <div className="text-sm font-semibold">
-                          {contract.contractValue > 0
-                            ? fmt(contract.contractValue) + '/yr'
-                            : 'Variable'}
+                          {contract.contractValue !== null && contract.contractValue !== undefined
+                            ? `${fmt(contract.contractValue)}/yr`
+                            : '—'}
                         </div>
                         <div className="text-xs text-muted-foreground">
-                          Auto: {contract.autoRenew ? 'Yes' : 'No'}
+                          Auto: {contract.autoRenew === null ? '—' : contract.autoRenew ? 'Yes' : 'No'}
                         </div>
                       </div>
                       <span
@@ -1853,7 +2085,7 @@ export default function ContractsRegisterClient() {
                   </tr>
                 </thead>
                 <tbody>
-                  {contracts.map((contract) => {
+                  {accessibleContracts.map((contract) => {
                     const sc = STATUS_CONFIG[contract.status] || STATUS_CONFIG.active;
                     return (
                       <tr
@@ -1960,6 +2192,8 @@ export default function ContractsRegisterClient() {
                         { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                         { value: 'expired', label: 'Expired', color: '#f43f5e' },
                         { value: 'pending', label: 'Pending', color: '#60a5fa' },
+                        { value: 'incomplete', label: 'Incomplete', color: '#f59e0b' },
+                        { value: 'under-review', label: 'Under Review', color: '#a78bfa' },
                         { value: 'terminated', label: 'Terminated', color: '#94a3b8' },
                       ]}
                       style={{
@@ -1994,30 +2228,32 @@ export default function ContractsRegisterClient() {
             </div>
             <div className="p-6 grid grid-cols-2 gap-4">
               {[
-                ['Category', selectedContract.category],
-                ['Property', selectedContract.hotel],
-                ['Department', selectedContract.department],
+                ['Category', selectedContract.category || '—'],
+                ['Property', selectedContract.hotel || '—'],
+                ['Department', selectedContract.department || '—'],
                 [
                   'Contract Value',
-                  selectedContract.contractValue > 0
-                    ? fmt(selectedContract.contractValue) + '/yr'
-                    : 'Variable',
+                  selectedContract.contractValue !== null &&
+                    selectedContract.contractValue !== undefined
+                    ? `${fmt(selectedContract.contractValue)}/yr`
+                    : '—',
                 ],
                 [
                   'Monthly Cost',
-                  selectedContract.monthlyCost > 0
-                    ? fmt(selectedContract.monthlyCost) + '/mo'
-                    : 'Variable',
+                  selectedContract.monthlyCost !== null &&
+                    selectedContract.monthlyCost !== undefined
+                    ? `${fmt(selectedContract.monthlyCost)}/mo`
+                    : '—',
                 ],
-                ['Payment Frequency', selectedContract.paymentFrequency],
+                ['Payment Frequency', selectedContract.paymentFrequency || '—'],
                 ['Start Date', formatDate(selectedContract.startDate)],
                 ['End Date', formatDate(selectedContract.endDate)],
                 ['Renewal Date', formatDate(selectedContract.renewalDate)],
-                ['Notice Period', selectedContract.noticePeriod],
-                ['Contract Owner', selectedContract.contractOwner],
-                ['Supplier Contact', selectedContract.supplierContact],
-                ['Phone', selectedContract.phone],
-                ['Email', selectedContract.email],
+                ['Notice Period', selectedContract.noticePeriod || '—'],
+                ['Contract Owner', selectedContract.contractOwner || '—'],
+                ['Supplier Contact', selectedContract.supplierContact || '—'],
+                ['Phone', selectedContract.phone || '—'],
+                ['Email', selectedContract.email || '—'],
               ].map(([label, value]) => (
                 <div key={label} className="flex flex-col gap-0.5">
                   <span className="text-xs text-muted-foreground">{label}</span>
@@ -2026,17 +2262,54 @@ export default function ContractsRegisterClient() {
               ))}
               <div className="col-span-2 flex flex-col gap-0.5">
                 <span className="text-xs text-muted-foreground">SLA Terms</span>
-                <span className="text-sm font-medium">{selectedContract.sla}</span>
+                <span className="text-sm font-medium">{selectedContract.sla || '—'}</span>
+              </div>
+              {(() => {
+                const contractDocs = getRecordDocuments(selectedContract);
+                return (
+                  <div className="col-span-2 space-y-2">
+                    <span className="text-xs text-muted-foreground block">
+                      Documents ({contractDocs.length})
+                    </span>
+                    {contractDocs.length === 0 ? (
+                      <div
+                        className="p-3 rounded-xl border border-border/60 text-sm text-muted-foreground"
+                        style={{ background: 'var(--surface2)' }}
+                      >
+                        —
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {contractDocs.map((doc, idx) => (
+                          <div
+                            key={doc.id || `${doc.name}-${idx}`}
+                            className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-border/60"
+                            style={{ background: 'var(--surface2)' }}
+                          >
+                            <span className="text-sm font-medium truncate">{doc.name}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openDocumentInNewTab(doc.url || undefined, doc.name || 'Contract Document')
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-semibold flex-shrink-0 cursor-pointer"
+                            >
+                              <Eye size={12} /> View Document
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+            <div className="px-6 pb-4">
+              <div className="text-xs text-muted-foreground mb-1">Notes</div>
+              <div className="text-sm p-3 rounded-lg" style={{ background: 'var(--surface2)' }}>
+                {selectedContract.notes || '—'}
               </div>
             </div>
-            {selectedContract.notes && (
-              <div className="px-6 pb-4">
-                <div className="text-xs text-muted-foreground mb-1">Notes</div>
-                <div className="text-sm p-3 rounded-lg" style={{ background: 'var(--surface2)' }}>
-                  {selectedContract.notes}
-                </div>
-              </div>
-            )}
             <div className="flex flex-wrap items-center gap-2 p-6 pt-0">
               {!isViewer && canEdit && (
                 <button
@@ -2361,24 +2634,18 @@ export default function ContractsRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Attach Contract Document / SLA / Agreement (Optional)"
+                    label="Attach Contract Documents / SLAs / Agreements (Optional)"
+                    documents={(formData as any).documents}
                     documentName={(formData as any).documentName}
                     documentUrl={(formData as any).documentUrl}
                     documentSize={(formData as any).documentSize}
-                    onUpload={({ name, url, size }) =>
+                    onDocumentsChange={(docs) =>
                       setFormData({
                         ...formData,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size,
-                      } as any)
-                    }
-                    onRemove={() =>
-                      setFormData({
-                        ...formData,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       } as any)
                     }
                   />
@@ -2675,6 +2942,8 @@ export default function ContractsRegisterClient() {
                       { value: 'expiring-soon', label: 'Expiring Soon', color: '#f59e0b' },
                       { value: 'expired', label: 'Expired', color: '#f43f5e' },
                       { value: 'pending', label: 'Pending', color: '#60a5fa' },
+                      { value: 'incomplete', label: 'Incomplete', color: '#f59e0b' },
+                      { value: 'under-review', label: 'Under Review', color: '#a78bfa' },
                       { value: 'terminated', label: 'Terminated', color: '#94a3b8' },
                     ]}
                   />
@@ -2701,24 +2970,19 @@ export default function ContractsRegisterClient() {
                 </div>
                 <div className="col-span-2">
                   <DocumentUploadField
-                    label="Contract Document / Agreement (Optional)"
+                    label="Contract Documents / Agreements (Optional)"
+                    documents={getRecordDocuments(editFormData)}
                     documentName={editFormData.documentName || editFormData.document || ''}
                     documentUrl={editFormData.documentUrl}
                     documentSize={editFormData.documentSize}
-                    onUpload={({ name, url, size }) =>
+                    onDocumentsChange={(docs) =>
                       setEditFormData({
                         ...editFormData,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size,
-                      })
-                    }
-                    onRemove={() =>
-                      setEditFormData({
-                        ...editFormData,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        document: docs[0]?.name || '',
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       })
                     }
                   />
@@ -2904,8 +3168,21 @@ export default function ContractsRegisterClient() {
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
                     <button
-                      onClick={() => window.open(doc.url || '#', '_blank')}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium border border-border hover:bg-surface"
+                      onClick={() =>
+                        openDocumentPreview({
+                          documents: documentsList.map((d) => ({
+                            id: d.id,
+                            name: d.name,
+                            url: d.url,
+                            size: d.size,
+                          })),
+                          initialIndex: Math.max(0, documentsList.findIndex((d) => d.id === doc.id)),
+                          url: doc.url,
+                          name: doc.name,
+                          subtitle: `${selectedContract.contractId} · ${selectedContract.supplierName}`,
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-md text-xs font-medium border border-border hover:bg-surface cursor-pointer"
                       style={{ color: 'var(--text2)' }}
                     >
                       View
@@ -2929,8 +3206,8 @@ export default function ContractsRegisterClient() {
                   style={{ color: 'var(--foreground)' }}
                 >
                   <Upload size={13} className="text-primary" />
-                  Upload New Document
-                  <input type="file" onChange={handleUploadDocument} className="hidden" />
+                  Upload New Documents
+                  <input type="file" multiple onChange={handleUploadDocument} className="hidden" />
                 </label>
               )}
               {isViewer && (
@@ -2987,9 +3264,10 @@ export default function ContractsRegisterClient() {
                   <div className="flex justify-between text-muted-foreground">
                     <span>Annual Value:</span>
                     <span className="font-medium text-foreground">
-                      {contractToDelete.contractValue > 0
+                      {contractToDelete.contractValue !== null &&
+                        contractToDelete.contractValue !== undefined
                         ? fmt(contractToDelete.contractValue)
-                        : 'Variable'}
+                        : '—'}
                     </span>
                   </div>
                   <div className="flex justify-between text-muted-foreground">
@@ -3273,6 +3551,157 @@ export default function ContractsRegisterClient() {
         confirmButtonText={`Delete ${selectedContractIds.length} Contracts`}
         isDeleting={isBulkDeletingContracts}
       />
+
+      {/* Document Viewer Modal */}
+      {viewingDocument && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 samko-modal-overlay"
+          onClick={() => setViewingDocument(null)}
+        >
+          <div
+            className="rounded-2xl border border-border-strong w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl samko-modal-card"
+            style={{ background: 'var(--card)', borderColor: 'var(--border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-start justify-between p-5 border-b border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-amber-500/15 text-amber-400 border border-amber-500/25 flex-shrink-0">
+                  <FileText size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-head font-bold text-base text-foreground">
+                    Contract Document
+                  </h3>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {viewingDocument.contractId || '—'} · {viewingDocument.hotel || '—'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="text-muted-foreground hover:text-foreground text-xl font-bold px-2 py-1 rounded hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 flex flex-col gap-3 flex-1 overflow-y-auto">
+              {(() => {
+                const viewDocs =
+                  viewingDocument.documents && viewingDocument.documents.length > 0
+                    ? viewingDocument.documents
+                    : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                return (
+                  <div className="p-3.5 rounded-xl border border-border/60 space-y-2" style={{ background: 'var(--surface2)' }}>
+                    <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                      Document References / Files ({viewDocs.length})
+                    </div>
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {viewDocs.map((doc, idx) => (
+                        <div
+                          key={doc.id || `${doc.name}-${idx}`}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border/50 bg-surface/60"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-foreground break-words">
+                              {doc.name}
+                            </div>
+                            {doc.size && (
+                              <div className="text-[10px] font-mono text-muted-foreground">
+                                {doc.size}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview({
+                                documents: viewDocs,
+                                initialIndex: idx,
+                                url: doc.url,
+                                name: doc.name || 'Document',
+                                subtitle: `${viewingDocument.contractId || 'Contract'} · ${viewingDocument.hotel || ''}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold flex-shrink-0 cursor-pointer"
+                            style={{ background: 'var(--primary)', color: '#000' }}
+                          >
+                            <Eye size={11} /> Open
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl border border-border/60" style={{ background: 'var(--surface2)' }}>
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                    Contract
+                  </div>
+                  <div className="text-xs font-medium text-foreground">
+                    {viewingDocument.contractName || '—'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl border border-border/60" style={{ background: 'var(--surface2)' }}>
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-0.5">
+                    Supplier
+                  </div>
+                  <div className="text-xs font-medium text-foreground">
+                    {viewingDocument.supplierName || '—'}
+                  </div>
+                </div>
+              </div>
+              {viewingDocument.notes && (
+                <div className="p-3 rounded-xl border border-border/60" style={{ background: 'var(--surface2)' }}>
+                  <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+                    Notes
+                  </div>
+                  <div className="text-xs text-muted-foreground leading-relaxed">
+                    {viewingDocument.notes}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div
+              className="flex items-center justify-end gap-2 p-4 border-t border-border flex-shrink-0"
+              style={{ background: 'var(--surface2)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setViewingDocument(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-border cursor-pointer"
+                style={{ background: 'var(--surface)', color: 'var(--text2)' }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const viewDocs =
+                    viewingDocument.documents && viewingDocument.documents.length > 0
+                      ? viewingDocument.documents
+                      : [{ name: viewingDocument.name, url: viewingDocument.url }];
+                  openDocumentPreview({
+                    documents: viewDocs,
+                    initialIndex: 0,
+                    url: viewDocs[0]?.url || viewingDocument.url,
+                    name: viewDocs[0]?.name || viewingDocument.name,
+                    subtitle: `${viewingDocument.contractId || 'Contract'} · ${viewingDocument.hotel || ''}`,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                style={{ background: 'var(--primary)', color: '#000' }}
+              >
+                <Eye size={13} /> Open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

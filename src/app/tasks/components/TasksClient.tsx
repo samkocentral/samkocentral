@@ -9,6 +9,7 @@ import PageCMSEditButton from '@/components/cms/PageCMSEditButton';
 import LoadingPagination from '@/components/ui/LoadingPagination';
 import { useLoadingPagination } from '@/hooks/useLoadingPagination';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
+import { getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import {
   CheckSquare,
   Square,
@@ -1266,6 +1267,7 @@ function TaskCardRow({
             <DocumentTableCell
               documentName={(task as any).documentName || (task as any).document || (task as any).proofDocument}
               documentUrl={(task as any).documentUrl}
+              documents={getRecordDocuments(task)}
             />
           </div>
         </div>

@@ -303,13 +303,8 @@ function saveToDisk(data: Record<string, any[]>) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    const jsonStr = JSON.stringify(data, null, 2);
+    const jsonStr = JSON.stringify(data);
     fs.writeFileSync(DB_FILE_PATH, jsonStr, 'utf-8');
-    try {
-      if (fs.existsSync(path.dirname(SEED_DB_PATH))) {
-        fs.writeFileSync(SEED_DB_PATH, jsonStr, 'utf-8');
-      }
-    } catch { }
     try {
       lastMtime = fs.statSync(DB_FILE_PATH).mtimeMs;
     } catch { }

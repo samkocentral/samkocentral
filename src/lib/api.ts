@@ -3,18 +3,27 @@ import { recordAuditLog } from './auditLogger';
 // Interacts with /api/... endpoints backed by Firebase Firestore
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
-    ...options,
-  });
-  if (!res.ok) {
-    const errorBody = await res.json().catch(() => ({}));
-    throw new Error(errorBody.error || `Request failed with status ${res.status}`);
+  const controller = new AbortController();
+  const isRead = !options?.method || options.method.toUpperCase() === 'GET';
+  const timeoutMs = isRead ? 30000 : 12000;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'Content-Type': 'application/json',
+        ...options?.headers,
+      },
+      ...options,
+      signal: options?.signal ?? controller.signal,
+    });
+    if (!res.ok) {
+      const errorBody = await res.json().catch(() => ({}));
+      throw new Error(errorBody.error || `Request failed with status ${res.status}`);
+    }
+    return res.json();
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return res.json();
 }
 
 function buildQuery(params?: Record<string, string | number | boolean | undefined | null>): string {

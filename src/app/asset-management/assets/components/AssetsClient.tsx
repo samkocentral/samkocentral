@@ -33,7 +33,7 @@ import { useAuth } from '@/lib/authContext';
 import { toast } from 'sonner';
 import CustomDropdown from '@/components/ui/CustomDropdown';
 import StatusDropdown from '@/components/ui/StatusDropdown';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 import { useDeepPageCms, updatePageItem, addPageItem, deletePageItem } from '@/lib/deepPageCms';
 import PageCMSEditButton from '@/components/cms/PageCMSEditButton';
@@ -472,6 +472,7 @@ export default function AssetsClient() {
     documentName: '',
     documentUrl: '',
     documentSize: '',
+    documents: [] as AttachedDocument[],
   });
 
   const fetchAssets = useCallback(async () => {
@@ -1513,6 +1514,7 @@ export default function AssetsClient() {
                                 (asset as any).attachmentUrl ||
                                 (asset as any).fileUrl
                               }
+                              documents={getRecordDocuments(asset)}
                             />
                           </td>
                         );
@@ -2020,25 +2022,19 @@ export default function AssetsClient() {
 
               {/* Optional Document Upload */}
               <DocumentUploadField
-                label="Attach Document / Specification / Invoice (Optional)"
+                label="Attach Documents / Specifications / Invoices (Optional)"
+                documents={(newAssetForm as any).documents || []}
                 documentName={(newAssetForm as any).documentName}
                 documentUrl={(newAssetForm as any).documentUrl}
                 documentSize={(newAssetForm as any).documentSize}
-                onUpload={({ name, url, size }) =>
+                onDocumentsChange={(docs) =>
                   setNewAssetForm({
                     ...newAssetForm,
-                    documentName: name,
-                    documentUrl: url,
-                    documentSize: size || '',
-                  })
-                }
-                onRemove={() =>
-                  setNewAssetForm({
-                    ...newAssetForm,
-                    documentName: '',
-                    documentUrl: '',
-                    documentSize: '',
-                  })
+                    documents: docs,
+                    documentName: docs[0]?.name || '',
+                    documentUrl: docs[0]?.url || '',
+                    documentSize: docs[0]?.size || '',
+                  } as any)
                 }
               />
 
@@ -2363,30 +2359,20 @@ export default function AssetsClient() {
 
               {/* Optional Document Upload */}
               <DocumentUploadField
-                label="Attach Document / Specification / Invoice (Optional)"
+                label="Attach Documents / Specifications / Invoices (Optional)"
+                documents={editingAsset ? getRecordDocuments(editingAsset) : []}
                 documentName={(editingAsset as any)?.documentName}
                 documentUrl={(editingAsset as any)?.documentUrl || (editingAsset as any)?.attachmentUrl || (editingAsset as any)?.fileUrl}
                 documentSize={(editingAsset as any)?.documentSize}
-                onUpload={({ name, url, size }) =>
+                onDocumentsChange={(docs) =>
                   setEditingAsset((prev: any) =>
                     prev
                       ? ({
                         ...prev,
-                        documentName: name,
-                        documentUrl: url,
-                        documentSize: size || '',
-                      } as any)
-                      : null
-                  )
-                }
-                onRemove={() =>
-                  setEditingAsset((prev: any) =>
-                    prev
-                      ? ({
-                        ...prev,
-                        documentName: '',
-                        documentUrl: '',
-                        documentSize: '',
+                        documents: docs,
+                        documentName: docs[0]?.name || '',
+                        documentUrl: docs[0]?.url || '',
+                        documentSize: docs[0]?.size || '',
                       } as any)
                       : null
                   )

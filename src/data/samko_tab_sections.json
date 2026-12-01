@@ -1,8 +1,8 @@
 {
   "propco-dashboard": "propco",
   "properties": "propco",
-  "insurance": "propco",
-  "contracts": "propco",
+  "insurance": "both",
+  "contracts": "both",
   "fixed-assets": "both",
   "all-assets": "both",
   "non-fixed-assets": "both",
@@ -33,5 +33,7 @@
   "acquisitions": "both",
   "tab-1795100339490": "hidden",
   "tab-1795025033620": "hidden",
-  "tab-1794984143783": "hidden"
+  "tab-1794984143783": "hidden",
+  "insurance-register": "both",
+  "contracts-register": "both"
 }

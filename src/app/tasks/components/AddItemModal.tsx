@@ -24,7 +24,7 @@ import {
 import { useLiveProperties } from '@/hooks/useLiveProperties';
 import { toast } from 'sonner';
 import CustomDropdown from '@/components/ui/CustomDropdown';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { AttachedDocument } from '@/components/ui/DocumentUploadField';
 
 interface AddItemModalProps {
   isOpen: boolean;
@@ -58,6 +58,7 @@ export default function AddItemModal({
   const [docName, setDocName] = useState('');
   const [docUrl, setDocUrl] = useState('');
   const [docSize, setDocSize] = useState('');
+  const [documents, setDocuments] = useState<AttachedDocument[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Update property if defaultProperty changes
@@ -112,6 +113,7 @@ export default function AddItemModal({
       documentName: docName,
       documentUrl: docUrl,
       documentSize: docSize,
+      documents,
     } as any;
 
     setTimeout(() => {
@@ -126,6 +128,7 @@ export default function AddItemModal({
       setDocName('');
       setDocUrl('');
       setDocSize('');
+      setDocuments([]);
       setDueInDays(7);
       setPriority('medium');
       setType('Task');
@@ -320,17 +323,16 @@ export default function AddItemModal({
             {/* Optional Document Upload */}
             <div>
               <DocumentUploadField
-                label="Attach Document / Photo / Proof (Optional)"
+                label="Attach Documents / Photos / Proof (Optional)"
+                documents={documents}
                 documentName={docName}
-                onUpload={({ name, url, size }) => {
-                  setDocName(name);
-                  setDocUrl(url);
-                  setDocSize(size || '');
-                }}
-                onRemove={() => {
-                  setDocName('');
-                  setDocUrl('');
-                  setDocSize('');
+                documentUrl={docUrl}
+                documentSize={docSize}
+                onDocumentsChange={(docs) => {
+                  setDocuments(docs);
+                  setDocName(docs[0]?.name || '');
+                  setDocUrl(docs[0]?.url || '');
+                  setDocSize(docs[0]?.size || '');
                 }}
               />
             </div>

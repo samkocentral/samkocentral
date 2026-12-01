@@ -222,6 +222,9 @@ export default function DashboardModulesSummary() {
   const totalSpendK = Math.round(
     accessibleUtilities.reduce((sum, u) => sum + (Number(u.annualCost) || 0), 0) / 1000
   );
+  const activeUtilitySuppliers = new Set(
+    accessibleUtilities.map((u) => u.supplier || u.provider).filter(Boolean)
+  ).size;
 
   // Dynamic Tasks & Dynamic Alarms
   const openTasks = accessibleTasks.filter(
@@ -428,7 +431,7 @@ export default function DashboardModulesSummary() {
       stats: [
         { label: 'Accounts', value: totalUtilities },
         { label: 'Spend', value: `£${totalSpendK}k` },
-        { label: 'Suppliers', value: '4 Active' },
+        { label: 'Suppliers', value: `${activeUtilitySuppliers} Active` },
       ],
       badge: null,
       enabled: kpiMap.get('ov-kpi-5')?.enabled !== false,

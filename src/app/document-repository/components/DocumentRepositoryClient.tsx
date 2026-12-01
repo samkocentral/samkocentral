@@ -40,7 +40,7 @@ import { useLoadingPagination } from '@/hooks/useLoadingPagination';
 import CustomDropdown from '@/components/ui/CustomDropdown';
 import TableCheckbox from '@/components/ui/TableCheckbox';
 import BulkActionBar from '@/components/ui/BulkActionBar';
-import DocumentUploadField, { openDocumentInNewTab } from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { openDocumentInNewTab, AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import {
   useLiveProperties,
   getLiveProperties,
@@ -197,6 +197,7 @@ export default function DocumentRepositoryClient() {
   const [statusFilter, setStatusFilter] = useState('All');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<Document | null>(null);
+  const [previewFileIdx, setPreviewFileIdx] = useState(0);
   const [editingDoc, setEditingDoc] = useState<Document | null>(null);
   const [editName, setEditName] = useState('');
   const [editSite, setEditSite] = useState('');
@@ -212,6 +213,7 @@ export default function DocumentRepositoryClient() {
   const [editFileName, setEditFileName] = useState('');
   const [editFileUrl, setEditFileUrl] = useState('');
   const [editFileSize, setEditFileSize] = useState('');
+  const [editDocuments, setEditDocuments] = useState<AttachedDocument[]>([]);
 
   const handleOpenEditDoc = (doc: Document) => {
     setEditingDoc(doc);
@@ -226,9 +228,16 @@ export default function DocumentRepositoryClient() {
     setEditApprovalStatus(doc.approvalStatus || 'pending');
 
     const realBlob = createRealDocumentBlob(doc);
-    setEditFileName(doc.fileName || `${doc.name}.pdf`);
-    setEditFileUrl(doc.fileUrl || realBlob.url);
-    setEditFileSize(doc.size || '1.0 MB');
+    const docs = getRecordDocuments({
+      ...doc,
+      fileName: doc.fileName || `${doc.name}.pdf`,
+      fileUrl: doc.fileUrl || realBlob.url,
+      documentSize: doc.size || '1.0 MB',
+    });
+    setEditDocuments(docs);
+    setEditFileName(docs[0]?.name || doc.fileName || `${doc.name}.pdf`);
+    setEditFileUrl(docs[0]?.url || doc.fileUrl || realBlob.url);
+    setEditFileSize(docs[0]?.size || doc.size || '1.0 MB');
   };
 
   const handleSaveEditDoc = async (e: React.FormEvent) => {
@@ -252,9 +261,10 @@ export default function DocumentRepositoryClient() {
           status: editStatus,
           approvalStatus: isSuperAdminOrBot ? editApprovalStatus : (d.approvalStatus || 'pending'),
           approvalNotes: editNotes.trim() || d.approvalNotes,
-          fileName: editFileName || d.fileName,
-          fileUrl: editFileUrl || d.fileUrl,
+          fileName: editFileName || '',
+          fileUrl: editFileUrl || '',
           size: editFileSize || d.size || '1.0 MB',
+          documents: editDocuments,
         };
       }
       return d;
@@ -297,6 +307,7 @@ export default function DocumentRepositoryClient() {
   const [selectedFile, setSelectedFile] = useState<string>('');
   const [uploadedFileObj, setUploadedFileObj] = useState<File | null>(null);
   const [uploadedFileDataUrl, setUploadedFileDataUrl] = useState<string>('');
+  const [uploadedDocs, setUploadedDocs] = useState<AttachedDocument[]>([]);
   const [filePreviewModalOpen, setFilePreviewModalOpen] = useState(false);
   const [sortCol, setSortCol] = useState<'name' | 'expiry' | 'days' | 'site'>('days');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -787,11 +798,14 @@ export default function DocumentRepositoryClient() {
   const handleUpload = handleSubmit(async (data) => {
     const days = daysUntil(data.expiryDate);
     const status: DocStatus = days < 0 ? 'critical' : days <= 30 ? 'warning' : 'ok';
-    const computedSize = uploadedFileObj
-      ? uploadedFileObj.size > 1048576
-        ? `${(uploadedFileObj.size / 1048576).toFixed(1)} MB`
-        : `${Math.max(1, Math.round(uploadedFileObj.size / 1024))} KB`
-      : '1.4 MB';
+    const primaryDoc = uploadedDocs[0];
+    const computedSize = primaryDoc?.size
+      ? primaryDoc.size
+      : uploadedFileObj
+        ? uploadedFileObj.size > 1048576
+          ? `${(uploadedFileObj.size / 1048576).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(uploadedFileObj.size / 1024))} KB`
+        : '1.4 MB';
 
     const targetDept =
       data.department ||
@@ -800,7 +814,7 @@ export default function DocumentRepositoryClient() {
         ? 'Kitchen'
         : 'Maintenance');
 
-    const docPayload: Document = {
+    const docPayload: Document & { documents?: AttachedDocument[] } = {
       id: `doc-${Date.now()}`,
       name: data.documentName,
       site: data.site,
@@ -812,13 +826,14 @@ export default function DocumentRepositoryClient() {
       size: computedSize,
       uploaded: new Date().toISOString().slice(0, 10),
       uploadedBy: 'Marcus Webb',
-      fileUrl: uploadedFileDataUrl || undefined,
-      fileName: uploadedFileObj?.name || `${data.documentName}.pdf`,
-      fileType: uploadedFileObj?.type || 'application/pdf',
+      fileUrl: primaryDoc?.url || uploadedFileDataUrl || undefined,
+      fileName: primaryDoc?.name || uploadedFileObj?.name || `${data.documentName}.pdf`,
+      fileType: primaryDoc?.type || uploadedFileObj?.type || 'application/pdf',
       approvalStatus: 'pending',
       approvalNotes:
         data.notes ||
         `Uploaded document awaiting Super Admin or Digital Bot approval before dispatching to ${targetDept}.`,
+      documents: uploadedDocs,
     };
 
     setDocuments((prev) => {
@@ -867,6 +882,7 @@ export default function DocumentRepositoryClient() {
     setSelectedFile('');
     setUploadedFileObj(null);
     setUploadedFileDataUrl('');
+    setUploadedDocs([]);
     setUploadOpen(false);
   });
 
@@ -1530,21 +1546,53 @@ export default function DocumentRepositoryClient() {
             >
               {(() => {
                 const docBlob = createRealDocumentBlob(previewDoc);
-                const targetUrl = previewDoc.fileUrl || docBlob.url;
+                const attachedFiles = getRecordDocuments({
+                  ...previewDoc,
+                  fileName: previewDoc.fileName || `${previewDoc.name}.pdf`,
+                  fileUrl: previewDoc.fileUrl || docBlob.url,
+                });
+                const safeIdx = previewFileIdx < attachedFiles.length ? previewFileIdx : 0;
+                const activeFile = attachedFiles[safeIdx] || {
+                  name: previewDoc.fileName || `${previewDoc.name}.pdf`,
+                  url: previewDoc.fileUrl || docBlob.url,
+                };
+                const targetUrl = activeFile.url || docBlob.url;
                 const isImage =
-                  Boolean(previewDoc.fileUrl) &&
-                  (previewDoc.fileUrl!.startsWith('data:image/') ||
+                  Boolean(targetUrl) &&
+                  (targetUrl.startsWith('data:image/') ||
                     ['.JPEG', '.JPG', '.PNG', '.WEBP', '.GIF', '.SVG'].some((ext) =>
-                      (previewDoc.fileName || previewDoc.name || '').toUpperCase().endsWith(ext)
+                      (activeFile.name || previewDoc.name || '').toUpperCase().endsWith(ext)
                     ));
 
                 return (
                   <div>
+                    {attachedFiles.length > 1 && (
+                      <div className="flex items-center gap-1.5 px-4 py-2 border-b border-border bg-surface2 overflow-x-auto">
+                        <span className="text-[11px] font-semibold text-muted-foreground mr-1 flex-shrink-0">
+                          Files ({attachedFiles.length}):
+                        </span>
+                        {attachedFiles.map((f, idx) => (
+                          <button
+                            key={f.id || `${f.name}-${idx}`}
+                            type="button"
+                            onClick={() => setPreviewFileIdx(idx)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold truncate max-w-[180px] cursor-pointer transition-colors ${
+                              idx === safeIdx
+                                ? 'bg-primary text-black'
+                                : 'bg-surface border border-border text-foreground hover:border-primary/50'
+                            }`}
+                            title={f.name}
+                          >
+                            {f.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-surface3 text-xs flex-wrap gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <FileText size={14} className="text-primary flex-shrink-0" />
                         <span className="font-mono text-foreground font-semibold truncate max-w-xs sm:max-w-md">
-                          {previewDoc.fileName || `${previewDoc.name}.pdf`}
+                          {activeFile.name}
                         </span>
                         <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-primary/20 text-primary flex-shrink-0">
                           {isImage ? 'Live Image View' : 'Live Document View'}
@@ -1553,12 +1601,12 @@ export default function DocumentRepositoryClient() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => openDocumentInNewTab(targetUrl, previewDoc.name)}
+                          onClick={() => openDocumentInNewTab(targetUrl, activeFile.name || previewDoc.name)}
                           className="flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-primary text-black hover:bg-primary/90 transition-all cursor-pointer shadow-sm active:scale-95"
-                          title="Open real document in new tab"
+                          title="Open document in full preview dialog"
                         >
                           <ExternalLink size={12} />
-                          <span>Open in New Tab</span>
+                          <span>Open Full Preview</span>
                         </button>
                       </div>
                     </div>
@@ -1568,14 +1616,14 @@ export default function DocumentRepositoryClient() {
                         <div className="w-full h-full p-4 flex items-center justify-center overflow-auto">
                           <img
                             src={targetUrl}
-                            alt={previewDoc.name}
+                            alt={activeFile.name}
                             className="max-h-[390px] w-auto max-w-full object-contain rounded-lg shadow-md"
                           />
                         </div>
                       ) : (
                         <iframe
                           src={`${targetUrl}#toolbar=1`}
-                          title={previewDoc.name}
+                          title={activeFile.name}
                           className="w-full flex-1 border-0"
                         />
                       )}
@@ -1730,191 +1778,36 @@ export default function DocumentRepositoryClient() {
           reset();
           setSelectedFile('');
           setUploadedFileObj(null);
+          setUploadedFileDataUrl('');
+          setUploadedDocs([]);
         }}
-        title="Upload Compliance Document"
-        subtitle="Add a new document to the repository — all fields marked * are required"
+        title="Upload Compliance Documents"
+        subtitle="Add documents to the repository — multiple files supported, all fields marked * are required"
         width={580}
       >
         <form onSubmit={handleUpload} noValidate>
-          {/* Drag & Drop zone */}
-          <div
-            className="rounded-xl flex flex-col items-center justify-center gap-3 mb-5 transition-all duration-150"
-            style={{
-              border: `2px dashed ${isDragging ? 'var(--primary)' : 'var(--border-strong)'}`,
-              background: isDragging ? 'rgba(232,201,122,0.05)' : 'var(--surface2)',
-              padding: selectedFile ? '14px 16px' : '26px 20px',
-              cursor: selectedFile ? 'default' : 'pointer',
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              const file = e.dataTransfer.files[0];
-              if (file) {
-                setSelectedFile(file.name);
-                setUploadedFileObj(file);
-                const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
-                const curName = (document.getElementById('upload-docname') as HTMLInputElement)
-                  ?.value;
-                if (!curName || curName.trim() === '') {
-                  setValue('documentName', cleanName);
-                }
-                const reader = new FileReader();
-                reader.onload = (ev) => {
-                  setUploadedFileDataUrl(ev.target?.result as string);
-                };
-                reader.readAsDataURL(file);
-              }
-            }}
-            onClick={() => {
-              if (selectedFile) return;
-              const input = document.createElement('input');
-              input.type = 'file';
-              input.accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png';
-              input.onchange = (e) => {
-                const file = (e.target as HTMLInputElement).files?.[0];
-                if (file) {
-                  setSelectedFile(file.name);
-                  setUploadedFileObj(file);
-                  const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
-                  const curName = (document.getElementById('upload-docname') as HTMLInputElement)
-                    ?.value;
+          {/* Multi-Document Upload */}
+          <div className="mb-5">
+            <DocumentUploadField
+              label="Attach Compliance Documents / Certificates (Multiple Supported)"
+              documents={uploadedDocs}
+              onDocumentsChange={(docs) => {
+                setUploadedDocs(docs);
+                if (docs[0]) {
+                  setSelectedFile(docs[0].name);
+                  setUploadedFileDataUrl(docs[0].url || '');
+                  const cleanName = docs[0].name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
+                  const curName = (document.getElementById('upload-docname') as HTMLInputElement)?.value;
                   if (!curName || curName.trim() === '') {
                     setValue('documentName', cleanName);
                   }
-                  const reader = new FileReader();
-                  reader.onload = (ev) => {
-                    setUploadedFileDataUrl(ev.target?.result as string);
-                  };
-                  reader.readAsDataURL(file);
+                } else {
+                  setSelectedFile('');
+                  setUploadedFileObj(null);
+                  setUploadedFileDataUrl('');
                 }
-              };
-              input.click();
-            }}
-          >
-            {selectedFile ? (
-              <div
-                className="w-full flex items-center justify-between p-3 rounded-xl border border-primary/30"
-                style={{ background: 'rgba(232,201,122,0.08)' }}
-              >
-                <div className="flex items-center gap-3 overflow-hidden">
-                  <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-                    style={{ background: 'rgba(232,201,122,0.20)', color: 'var(--primary)' }}
-                  >
-                    <FileText size={20} />
-                  </div>
-                  <div className="text-left overflow-hidden">
-                    <p
-                      className="text-foreground font-semibold text-sm truncate max-w-[280px]"
-                      title={selectedFile}
-                    >
-                      {selectedFile}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {uploadedFileObj
-                        ? `${(uploadedFileObj.size / 1024).toFixed(0)} KB · Ready to attach`
-                        : 'File ready'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  {/* Eye preview button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (uploadedFileDataUrl) {
-                        setFilePreviewModalOpen(true);
-                      } else {
-                        toast.info('Preview ready', { description: selectedFile });
-                      }
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border hover:border-primary text-xs font-semibold text-muted-foreground hover:text-primary transition-all cursor-pointer"
-                    style={{ background: 'var(--surface)' }}
-                    title="Preview uploaded document"
-                  >
-                    <Eye size={13} />
-                    <span>Preview</span>
-                  </button>
-
-                  {/* Change file button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const input = document.createElement('input');
-                      input.type = 'file';
-                      input.accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png';
-                      input.onchange = (ev) => {
-                        const file = (ev.target as HTMLInputElement).files?.[0];
-                        if (file) {
-                          setSelectedFile(file.name);
-                          setUploadedFileObj(file);
-                          const cleanName = file.name
-                            .replace(/\.[^/.]+$/, '')
-                            .replace(/[_-]/g, ' ');
-                          const curName = (
-                            document.getElementById('upload-docname') as HTMLInputElement
-                          )?.value;
-                          if (!curName || curName.trim() === '') {
-                            setValue('documentName', cleanName);
-                          }
-                          const reader = new FileReader();
-                          reader.onload = (loadEv) => {
-                            setUploadedFileDataUrl(loadEv.target?.result as string);
-                          };
-                          reader.readAsDataURL(file);
-                        }
-                      };
-                      input.click();
-                    }}
-                    className="p-1.5 rounded-lg border border-border hover:border-border-strong text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-                    style={{ background: 'var(--surface)' }}
-                    title="Change file"
-                  >
-                    <CloudUpload size={14} />
-                  </button>
-
-                  {/* Delete / Clear file button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedFile('');
-                      setUploadedFileObj(null);
-                      setUploadedFileDataUrl('');
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/25 hover:bg-rose-500/10 text-xs font-semibold text-rose-400 transition-all cursor-pointer"
-                    style={{ background: 'var(--surface)' }}
-                    title="Remove selected file"
-                  >
-                    <Trash2 size={13} />
-                    <span>Delete</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="text-center">
-                <div
-                  className="flex items-center justify-center rounded-xl mx-auto mb-2"
-                  style={{ width: 44, height: 44, background: 'rgba(232,201,122,0.10)' }}
-                >
-                  <CloudUpload size={20} style={{ color: 'var(--primary)' }} />
-                </div>
-                <p className="text-foreground font-medium" style={{ fontSize: 13 }}>
-                  Drop your file here or click to browse
-                </p>
-                <p className="text-muted-foreground" style={{ fontSize: 11, marginTop: 2 }}>
-                  PDF, Word, JPG or PNG — max 25 MB
-                </p>
-              </div>
-            )}
+              }}
+            />
           </div>
 
           <div className="grid gap-4" style={{ gridTemplateColumns: '1fr 1fr' }}>
@@ -2191,31 +2084,19 @@ export default function DocumentRepositoryClient() {
               </div>
             </div>
 
-            {/* Attached Document File (View, Re-upload, Delete) */}
+            {/* Attached Document Files (View, Replace, Add More, Delete) */}
             <div className="pt-1">
               <DocumentUploadField
-                label="Attached Document File (PDF, Images, Docs)"
+                label="Attached Document Files (PDF, Images, Docs)"
+                documents={editDocuments}
                 documentName={editFileName}
                 documentUrl={editFileUrl}
                 documentSize={editFileSize}
-                onUpload={({ name, url, size }) => {
-                  setEditFileName(name);
-                  setEditFileUrl(url);
-                  if (size) setEditFileSize(size);
-                  toast.success(`Attached file updated: ${name}`);
-                }}
-                onRemove={() => {
-                  setEditFileName('');
-                  setEditFileUrl('');
-                  setEditFileSize('');
-                  toast.info('Attached document removed');
-                }}
-                onView={() => {
-                  if (editFileUrl) {
-                    openDocumentInNewTab(editFileUrl, editFileName || editName);
-                  } else {
-                    toast.error('No document file attached to view');
-                  }
+                onDocumentsChange={(docs) => {
+                  setEditDocuments(docs);
+                  setEditFileName(docs[0]?.name || '');
+                  setEditFileUrl(docs[0]?.url || '');
+                  setEditFileSize(docs[0]?.size || '');
                 }}
               />
             </div>

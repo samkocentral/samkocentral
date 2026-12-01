@@ -39,7 +39,7 @@ import { useLoadingPagination } from '@/hooks/useLoadingPagination';
 import TableCheckbox from '@/components/ui/TableCheckbox';
 import BulkActionBar from '@/components/ui/BulkActionBar';
 import ConfirmDeleteModal from '@/components/modals/ConfirmDeleteModal';
-import DocumentUploadField from '@/components/ui/DocumentUploadField';
+import DocumentUploadField, { AttachedDocument, getRecordDocuments } from '@/components/ui/DocumentUploadField';
 import DocumentTableCell from '@/components/ui/DocumentTableCell';
 const DEFAULT_MAINTENANCE_CATEGORIES = [
   'HVAC & Ventilation',
@@ -400,6 +400,7 @@ export default function MaintenanceClient() {
     documentName: '',
     documentUrl: '',
     documentSize: '',
+    documents: [] as AttachedDocument[],
   });
   const fetchRecords = useCallback(async () => {
     try {
@@ -1178,6 +1179,7 @@ export default function MaintenanceClient() {
                                 (m as any).attachmentUrl ||
                                 (m as any).fileUrl
                               }
+                              documents={getRecordDocuments(m)}
                             />
                           </td>
                         );
@@ -1472,24 +1474,18 @@ export default function MaintenanceClient() {
 
               {/* Optional Document Upload */}
               <DocumentUploadField
-                label="Attach Service Report / Certificate / Invoice (Optional)"
+                label="Attach Service Reports / Certificates / Invoices (Optional)"
+                documents={(addForm as any).documents || []}
                 documentName={(addForm as any).documentName}
                 documentUrl={(addForm as any).documentUrl}
                 documentSize={(addForm as any).documentSize}
-                onUpload={({ name, url, size }) =>
+                onDocumentsChange={(docs) =>
                   setAddForm({
                     ...addForm,
-                    documentName: name,
-                    documentUrl: url,
-                    documentSize: size,
-                  } as any)
-                }
-                onRemove={() =>
-                  setAddForm({
-                    ...addForm,
-                    documentName: '',
-                    documentUrl: '',
-                    documentSize: '',
+                    documents: docs,
+                    documentName: docs[0]?.name || '',
+                    documentUrl: docs[0]?.url || '',
+                    documentSize: docs[0]?.size || '',
                   } as any)
                 }
               />
@@ -1807,30 +1803,20 @@ export default function MaintenanceClient() {
 
               {/* Optional Document Upload */}
               <DocumentUploadField
-                label="Attach Service Report / Certificate / Invoice (Optional)"
+                label="Attach Service Reports / Certificates / Invoices (Optional)"
+                documents={editingRecord ? getRecordDocuments(editingRecord) : []}
                 documentName={(editingRecord as any)?.documentName}
                 documentUrl={(editingRecord as any)?.documentUrl || (editingRecord as any)?.attachmentUrl || (editingRecord as any)?.fileUrl}
                 documentSize={(editingRecord as any)?.documentSize}
-                onUpload={({ name, url, size }) =>
+                onDocumentsChange={(docs) =>
                   setEditingRecord((prev) =>
                     prev
                       ? ({
                           ...prev,
-                          documentName: name,
-                          documentUrl: url,
-                          documentSize: size,
-                        } as any)
-                      : null
-                  )
-                }
-                onRemove={() =>
-                  setEditingRecord((prev) =>
-                    prev
-                      ? ({
-                          ...prev,
-                          documentName: '',
-                          documentUrl: '',
-                          documentSize: '',
+                          documents: docs,
+                          documentName: docs[0]?.name || '',
+                          documentUrl: docs[0]?.url || '',
+                          documentSize: docs[0]?.size || '',
                         } as any)
                       : null
                   )
