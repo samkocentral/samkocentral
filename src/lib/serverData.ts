@@ -1,6 +1,7 @@
 import { COMPLIANCE_MASTER_ITEMS } from '@/data/complianceMasterData';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { getAdminDb } from './firebaseAdmin';
 import { getDb } from './firebase';
 import {
@@ -289,13 +290,44 @@ const memoryStore: Record<string, any[]> = {
   acquisitionFiles: [],
 };
 
+function resolveRuntimeDbDir(): string {
+  const persistentDir = path.join(process.cwd(), '.runtime_data');
+  try {
+    if (!fs.existsSync(persistentDir)) {
+      fs.mkdirSync(persistentDir, { recursive: true });
+    }
+    fs.accessSync(persistentDir, fs.constants.W_OK);
+    return persistentDir;
+  } catch {
+    if (fs.existsSync('/tmp')) {
+      return '/tmp';
+    }
+    return persistentDir;
+  }
+}
+
 const SEED_DB_PATH = path.join(process.cwd(), 'src', 'data', 'samko_db.json');
-const RUNTIME_DB_DIR =
-  process.env.NODE_ENV === 'production' && fs.existsSync('/tmp')
-    ? '/tmp'
-    : path.join(process.cwd(), '.runtime_data');
+const RUNTIME_DB_DIR = resolveRuntimeDbDir();
 const DB_FILE_PATH = path.join(RUNTIME_DB_DIR, 'samko_db.json');
+const LEGACY_TMP_DB_PATH = '/tmp/samko_db.json';
+const SEED_HASH_PATH = path.join(RUNTIME_DB_DIR, 'samko_db.seed_hash');
+const LEGACY_SAMPLE_IDS = new Set([
+  'INS-1794221837313-4',
+  'ins-002',
+  'ins-003',
+  'con-001',
+  'con-002',
+  'con-003',
+  'util-001',
+  'util-002',
+  'util-003',
+  'c1',
+  'c2',
+  'c3',
+  'comp-h2-11',
+]);
 let lastMtime = 0;
+let prodSeedSynced = false;
 
 function saveToDisk(data: Record<string, any[]>) {
   try {
@@ -313,8 +345,91 @@ function saveToDisk(data: Record<string, any[]>) {
   }
 }
 
+function mergeSeedIntoMemory(seedParsed: Record<string, any>, existingParsed: Record<string, any> | null) {
+  const keys = new Set([
+    ...Object.keys(seedParsed || {}),
+    ...Object.keys(existingParsed || {}),
+  ]);
+  keys.forEach((k) => {
+    const seedArr = Array.isArray(seedParsed?.[k]) ? seedParsed[k] : [];
+    const existingArr = Array.isArray(existingParsed?.[k]) ? existingParsed[k] : [];
+    if (seedArr.length === 0 && existingArr.length === 0) return;
+
+    const seedIds = new Set(seedArr.map((item: any) => item?.id).filter(Boolean));
+    const preservedRuntime = existingArr.filter((item: any) => {
+      const id = item?.id;
+      if (!id) return false;
+      if (LEGACY_SAMPLE_IDS.has(String(id))) return false;
+      if (seedIds.has(id)) return false;
+      return true;
+    });
+    memoryStore[k] = [...seedArr, ...preservedRuntime];
+  });
+}
+
+function syncProductionSeedIfChanged(): boolean {
+  if (process.env.NODE_ENV !== 'production' || !fs.existsSync(SEED_DB_PATH)) {
+    return false;
+  }
+  if (prodSeedSynced && fs.existsSync(DB_FILE_PATH)) {
+    return false;
+  }
+  try {
+    const seedBuf = fs.readFileSync(SEED_DB_PATH);
+    const seedHash = crypto.createHash('sha256').update(seedBuf).digest('hex');
+    const currentHash = fs.existsSync(SEED_HASH_PATH)
+      ? fs.readFileSync(SEED_HASH_PATH, 'utf-8').trim()
+      : '';
+
+    if (seedHash === currentHash && fs.existsSync(DB_FILE_PATH)) {
+      prodSeedSynced = true;
+      return false;
+    }
+
+    const seedParsed = JSON.parse(seedBuf.toString('utf-8'));
+    let existingParsed: Record<string, any> | null = null;
+    const existingSourcePath = fs.existsSync(DB_FILE_PATH)
+      ? DB_FILE_PATH
+      : DB_FILE_PATH !== LEGACY_TMP_DB_PATH && fs.existsSync(LEGACY_TMP_DB_PATH)
+        ? LEGACY_TMP_DB_PATH
+        : null;
+    if (existingSourcePath) {
+      try {
+        existingParsed = JSON.parse(fs.readFileSync(existingSourcePath, 'utf-8'));
+      } catch {
+        existingParsed = null;
+      }
+    }
+
+    if (seedParsed && typeof seedParsed === 'object') {
+      mergeSeedIntoMemory(seedParsed, existingParsed);
+      saveToDisk(memoryStore);
+      try {
+        const dir = path.dirname(SEED_HASH_PATH);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+        fs.writeFileSync(SEED_HASH_PATH, seedHash, 'utf-8');
+      } catch (e) {
+        console.warn('[serverData] Seed hash write warning:', e);
+      }
+      prodSeedSynced = true;
+      seedAllCollections().catch((e) =>
+        console.warn('[serverData] Background Firestore seed sync warning:', e)
+      );
+      return true;
+    }
+  } catch (e) {
+    console.warn('[serverData] Production seed sync warning:', e);
+  }
+  return false;
+}
+
 function loadFromDisk(force = false): boolean {
   try {
+    if (syncProductionSeedIfChanged()) {
+      return true;
+    }
     const targetPath = fs.existsSync(DB_FILE_PATH)
       ? DB_FILE_PATH
       : fs.existsSync(SEED_DB_PATH)
@@ -768,17 +883,27 @@ export async function seedAllCollections(): Promise<{
   if (adminDb) {
     try {
       for (const [colName, items] of Object.entries(memoryStore)) {
-        const batch = adminDb.batch();
+        if (!Array.isArray(items) || items.length === 0) {
+          counts[colName] = 0;
+          continue;
+        }
+        let batch = adminDb.batch();
+        let inBatch = 0;
         let count = 0;
         for (const item of items) {
           const docRef = adminDb.collection(colName).doc(String(item.id));
           batch.set(docRef, item, { merge: true });
+          inBatch++;
           count++;
-          if (count % 450 === 0) {
+          if (inBatch >= 450) {
             await batch.commit();
+            batch = adminDb.batch();
+            inBatch = 0;
           }
         }
-        await batch.commit();
+        if (inBatch > 0) {
+          await batch.commit();
+        }
         counts[colName] = count;
       }
       return {
@@ -795,17 +920,27 @@ export async function seedAllCollections(): Promise<{
   if (clientDb) {
     try {
       for (const [colName, items] of Object.entries(memoryStore)) {
-        const batch = writeBatch(clientDb);
+        if (!Array.isArray(items) || items.length === 0) {
+          counts[colName] = 0;
+          continue;
+        }
+        let batch = writeBatch(clientDb);
+        let inBatch = 0;
         let count = 0;
         for (const item of items) {
           const docRef = doc(clientDb, colName, String(item.id));
           batch.set(docRef, item, { merge: true });
+          inBatch++;
           count++;
-          if (count % 450 === 0) {
+          if (inBatch >= 450) {
             await batch.commit();
+            batch = writeBatch(clientDb);
+            inBatch = 0;
           }
         }
-        await batch.commit();
+        if (inBatch > 0) {
+          await batch.commit();
+        }
         counts[colName] = count;
       }
       return {

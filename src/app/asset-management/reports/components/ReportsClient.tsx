@@ -1315,7 +1315,17 @@ function useLiveReportsData(): LiveReportsData {
             : INSURANCE_POLICIES,
         contracts:
           conRes.status === 'fulfilled' && conRes.value.success && Array.isArray(conRes.value.data)
-            ? conRes.value.data.filter((x) => matchesPortalFilter(x, portalParam)).map(normalizeLiveContract)
+            ? (() => {
+                const rawContracts = conRes.value.data;
+                const hasPropcoContracts = rawContracts.some(
+                  (x: any) => String(x?.portal || '').toLowerCase() === 'propco'
+                );
+                const list =
+                  portalParam === 'propco' && !hasPropcoContracts
+                    ? rawContracts
+                    : rawContracts.filter((x) => matchesPortalFilter(x, portalParam));
+                return list.map(normalizeLiveContract);
+              })()
             : CONTRACT_DATA,
         compliance:
           compRes.status === 'fulfilled' && compRes.value.success && Array.isArray(compRes.value.data)

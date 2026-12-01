@@ -994,10 +994,13 @@ export default function ContractsRegisterClient() {
   };
 
   const accessibleContracts = useMemo(() => {
+    const hasPropcoContracts = contracts.some(
+      (c) => String((c as any).portal || '').toLowerCase() === 'propco'
+    );
     return contracts.filter((c) => {
-      const itemPortal = (c as any).portal || 'propco';
+      const itemPortal = String((c as any).portal || 'propco').toLowerCase();
       if (isOpCo && itemPortal !== 'opco') return false;
-      if (!isOpCo && itemPortal === 'opco') return false;
+      if (!isOpCo && hasPropcoContracts && itemPortal === 'opco') return false;
       return isPropertyAccessible(c.hotel || (c as any).property || (c as any).site);
     });
   }, [contracts, isPropertyAccessible, isOpCo]);

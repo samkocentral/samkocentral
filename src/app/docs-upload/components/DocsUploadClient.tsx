@@ -95,8 +95,42 @@ export default function DocsUploadClient() {
     return loadRealDocuments();
   });
 
-  // Sync with real storage changes
+  // Sync with live DB API + local storage changes
   useEffect(() => {
+    let active = true;
+    const fetchLiveDocs = async () => {
+      try {
+        const res = await api.documents.getAll();
+        if (active && res?.success && Array.isArray(res.data) && res.data.length > 0) {
+          let deletedIds = new Set<string>();
+          try {
+            const raw = localStorage.getItem('samko_deleted_doc_ids');
+            if (raw) deletedIds = new Set(JSON.parse(raw));
+          } catch {}
+          const apiDocs = res.data.filter((d: any) => !deletedIds.has(d.id));
+          const apiIds = new Set(apiDocs.map((d: any) => d.id));
+          let merged = apiDocs;
+          try {
+            const saved = localStorage.getItem('samko_repository_documents');
+            if (saved) {
+              const parsed = JSON.parse(saved);
+              if (Array.isArray(parsed)) {
+                const unsynced = parsed.filter(
+                  (d: any) =>
+                    !deletedIds.has(d.id) &&
+                    !apiIds.has(d.id) &&
+                    (d.fileUrl || String(d.id || '').startsWith('doc-17'))
+                );
+                merged = [...unsynced, ...apiDocs];
+              }
+            }
+            localStorage.setItem('samko_repository_documents', JSON.stringify(merged));
+          } catch {}
+          setDocuments(merged);
+        }
+      } catch {}
+    };
+    fetchLiveDocs();
     const handleSync = () => {
       setDocuments(loadRealDocuments());
     };
@@ -104,6 +138,7 @@ export default function DocsUploadClient() {
     window.addEventListener('samko:approvals-changed', handleSync);
     window.addEventListener('storage', handleSync);
     return () => {
+      active = false;
       window.removeEventListener('samko:data-changed', handleSync);
       window.removeEventListener('samko:approvals-changed', handleSync);
       window.removeEventListener('storage', handleSync);

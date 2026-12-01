@@ -473,21 +473,25 @@ export default function DocumentRepositoryClient() {
       ]);
       if (docRes.status === 'fulfilled' && docRes.value.success && docRes.value.data?.length > 0) {
         const deletedIds = getDeletedDocIds();
-        let docsToSet = docRes.value.data.filter((d: any) => !deletedIds.has(d.id));
+        const apiDocs = docRes.value.data.filter((d: any) => !deletedIds.has(d.id));
+        const apiIds = new Set(apiDocs.map((d: any) => d.id));
+        let docsToSet = apiDocs;
         if (typeof window !== 'undefined') {
           try {
             const saved = localStorage.getItem('samko_repository_documents');
             if (saved) {
               const parsed = JSON.parse(saved);
-              const activeSaved = parsed.filter((d: any) => !deletedIds.has(d.id));
-              const customOnly = activeSaved.filter((p: any) => p.fileUrl || p.id?.startsWith('doc-17'));
-              docsToSet = [
-                ...customOnly,
-                ...activeSaved.filter(
-                  (d: any) => !customOnly.some((c: any) => c.id === d.id)
-                ),
-              ];
+              if (Array.isArray(parsed)) {
+                const unsyncedLocal = parsed.filter(
+                  (d: any) =>
+                    !deletedIds.has(d.id) &&
+                    !apiIds.has(d.id) &&
+                    (d.fileUrl || String(d.id || '').startsWith('doc-17'))
+                );
+                docsToSet = [...unsyncedLocal, ...apiDocs];
+              }
             }
+            localStorage.setItem('samko_repository_documents', JSON.stringify(docsToSet));
           } catch {}
         }
         setDocuments(docsToSet);
