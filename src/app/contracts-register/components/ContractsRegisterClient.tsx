@@ -1018,9 +1018,11 @@ export default function ContractsRegisterClient() {
   const annualValDisplay =
     isNaN(totalValue) || totalValue === 0
       ? '£0'
-      : totalValue >= 1000
-        ? `£${(totalValue / 1000).toFixed(0)}k`
-        : `£${totalValue.toLocaleString()}`;
+      : totalValue >= 1000000
+        ? `£${(totalValue / 1000000).toFixed(1)}M`
+        : totalValue >= 1000
+          ? `£${(totalValue / 1000).toFixed(0)}k`
+          : `£${totalValue.toLocaleString()}`;
 
   const filtered = accessibleContracts.filter((c) => {
     const matchSearch =

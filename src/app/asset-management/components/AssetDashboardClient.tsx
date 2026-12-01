@@ -36,6 +36,7 @@ import {
   Cell,
 } from 'recharts';
 import Icon from '@/components/ui/AppIcon';
+import { api } from '@/lib/api';
 import { useDeepPageCms } from '@/lib/deepPageCms';
 import { useAuth } from '@/lib/authContext';
 import PageCMSEditButton from '@/components/cms/PageCMSEditButton';
@@ -119,22 +120,46 @@ export default function AssetDashboardClient() {
   const cms = useDeepPageCms('assetdashboard');
   const { isPropertyAccessible } = useAuth();
   const { properties: liveProperties } = useLiveProperties();
+  const [liveAssets, setLiveAssets] = useState<any[]>(ASSETS);
+  const [liveMaintenance, setLiveMaintenance] = useState<any[]>(MAINTENANCE_RECORDS);
+
+  React.useEffect(() => {
+    const fetchLive = async () => {
+      try {
+        const [aRes, mRes] = await Promise.allSettled([
+          api.assets.getAll(),
+          api.maintenance.getAll(),
+        ]);
+        if (aRes.status === 'fulfilled' && aRes.value.success && Array.isArray(aRes.value.data)) {
+          setLiveAssets(aRes.value.data);
+        }
+        if (mRes.status === 'fulfilled' && mRes.value.success && Array.isArray(mRes.value.data)) {
+          setLiveMaintenance(mRes.value.data);
+        }
+      } catch (e) {
+        console.warn('AssetDashboard live fetch fallback:', e);
+      }
+    };
+    fetchLive();
+    window.addEventListener('samko:data-changed', fetchLive);
+    return () => window.removeEventListener('samko:data-changed', fetchLive);
+  }, []);
 
   const accessibleHotels = React.useMemo(() => {
     return liveProperties.filter((h) => isPropertyAccessible(h.name || h.id));
   }, [liveProperties, isPropertyAccessible]);
 
   const accessibleAssets = React.useMemo(() => {
-    return ASSETS.filter((a) =>
+    return liveAssets.filter((a) =>
       isPropertyAccessible(a.hotelName || a.hotelId || (a as any).property)
     );
-  }, [isPropertyAccessible]);
+  }, [liveAssets, isPropertyAccessible]);
 
   const accessibleMaintenance = React.useMemo(() => {
-    return MAINTENANCE_RECORDS.filter((m) =>
+    return liveMaintenance.filter((m) =>
       isPropertyAccessible(m.hotelName || m.hotelId || (m as any).property)
     );
-  }, [isPropertyAccessible]);
+  }, [liveMaintenance, isPropertyAccessible]);
 
   const stats = React.useMemo(() => {
     const total = accessibleAssets.length;

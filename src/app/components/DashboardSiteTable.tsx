@@ -17,13 +17,15 @@ export default function DashboardSiteTable() {
   const [properties, setProperties] = useState<any[]>(SITES);
   const [assets, setAssets] = useState<any[]>(ASSETS);
   const [maintenance, setMaintenance] = useState<any[]>(MAINTENANCE_RECORDS);
+  const [complianceItems, setComplianceItems] = useState<any[]>([]);
 
   const fetchLiveTable = useCallback(async () => {
     try {
-      const [propsRes, assetsRes, maintRes] = await Promise.allSettled([
+      const [propsRes, assetsRes, maintRes, compRes] = await Promise.allSettled([
         api.properties.getAll(),
         api.assets.getAll(),
         api.maintenance.getAll(),
+        api.compliance.getAll(),
       ]);
 
       if (
@@ -46,6 +48,13 @@ export default function DashboardSiteTable() {
         maintRes.value.data?.length > 0
       ) {
         setMaintenance(maintRes.value.data);
+      }
+      if (
+        compRes.status === 'fulfilled' &&
+        compRes.value.success &&
+        Array.isArray(compRes.value.data)
+      ) {
+        setComplianceItems(compRes.value.data);
       }
     } catch (e) {
       console.warn('Dashboard table fetch fallback:', e);
@@ -84,8 +93,27 @@ export default function DashboardSiteTable() {
       );
 
       const overdueCount = siteMaint.filter((m: any) => m.status === 'overdue').length;
+      const siteCompliance = complianceItems.filter((c: any) => {
+        const cProp = String(c.property || c.hotel || c.site || '').toLowerCase().trim();
+        return cProp === siteName.toLowerCase().trim() || c.hotelId === site.id;
+      });
+      const siteCompOk = siteCompliance.filter(
+        (c: any) => c.status === 'compliant' || c.status === 'ok'
+      ).length;
+      const siteCompOverdue = siteCompliance.filter(
+        (c: any) => c.status === 'overdue' || c.status === 'critical'
+      ).length;
+      const computedCompliance =
+        siteCompliance.length > 0
+          ? Math.round((siteCompOk / siteCompliance.length) * 100)
+          : site.compliance ?? (overdueCount > 2 ? 78 : overdueCount > 0 ? 86 : 94);
+
       const assetCount = siteAssets.length;
-      const openIssues = site.openIssues ?? overdueCount + (site.compliance < 80 ? 3 : 1);
+      const openIssues =
+        site.openIssues ??
+        (siteCompliance.length > 0
+          ? overdueCount + siteCompOverdue
+          : overdueCount + (computedCompliance < 80 ? 3 : 1));
 
       return {
         id: site.id,
@@ -94,9 +122,14 @@ export default function DashboardSiteTable() {
         manager: site.manager || site.generalManager || 'Marcus Webb',
         status: (site.status || 'operational').toLowerCase(),
         risk: (
-          site.risk || (overdueCount > 2 ? 'high' : overdueCount > 0 ? 'medium' : 'low')
+          site.risk ||
+          (computedCompliance < 50 || overdueCount > 2
+            ? 'high'
+            : computedCompliance < 80 || overdueCount > 0
+              ? 'medium'
+              : 'low')
         ).toLowerCase(),
-        compliance: site.compliance || (overdueCount > 2 ? 78 : overdueCount > 0 ? 86 : 94),
+        compliance: computedCompliance,
         assetCount,
         overdueCount,
         openIssues,

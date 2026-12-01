@@ -406,7 +406,7 @@ export default function RecentLogsClient() {
               {deepCms.kpis?.[0]?.label || (preset === 'today' ? "Today's Logs" : 'Filtered Logs')}
             </div>
             <div className="text-2xl font-bold mt-1 text-foreground flex items-center gap-2">
-              {deepCms.kpis?.[0]?.value || totalCount}
+              {totalCount}
               {preset === 'today' && (
                 <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
               )}
@@ -435,7 +435,7 @@ export default function RecentLogsClient() {
               {deepCms.kpis?.[1]?.label || 'Active Users'}
             </div>
             <div className="text-2xl font-bold mt-1 text-foreground">
-              {deepCms.kpis?.[1]?.value || uniqueUsersCount}
+              {uniqueUsersCount}
             </div>
             <div className="text-[11px] text-muted-foreground mt-0.5">
               {deepCms.kpis?.[1]?.subtitle || 'Actors with recorded operations'}
@@ -458,7 +458,7 @@ export default function RecentLogsClient() {
               {deepCms.kpis?.[2]?.label || 'Compliance Sign-Offs'}
             </div>
             <div className="text-2xl font-bold mt-1 text-emerald-400">
-              {deepCms.kpis?.[2]?.value || complianceCount}
+              {complianceCount}
             </div>
             <div className="text-[11px] text-muted-foreground mt-0.5">
               {deepCms.kpis?.[2]?.subtitle || 'Inspections & certifications'}
@@ -484,7 +484,7 @@ export default function RecentLogsClient() {
               className="text-2xl font-bold mt-1"
               style={{ color: alertCount > 0 ? '#f43f5e' : '#fbbf24' }}
             >
-              {deepCms.kpis?.[3]?.value || alertCount + warningCount}
+              {alertCount + warningCount}
             </div>
             <div className="text-[11px] text-muted-foreground mt-0.5">
               {deepCms.kpis?.[3]?.subtitle ||

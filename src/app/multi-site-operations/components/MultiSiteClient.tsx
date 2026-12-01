@@ -35,6 +35,13 @@ export default function MultiSiteClient() {
         api.tasks.getAll(),
       ]);
 
+      const liveComplianceList =
+        compRes.status === 'fulfilled' && compRes.value.success && Array.isArray(compRes.value.data)
+          ? compRes.value.data
+          : null;
+      if (liveComplianceList && liveComplianceList.length > 0) {
+        setCompliance(liveComplianceList);
+      }
       if (
         propsRes.status === 'fulfilled' &&
         propsRes.value.success &&
@@ -44,25 +51,44 @@ export default function MultiSiteClient() {
           const match = SITES.find(
             (s) => s.id === prop.id || s.name?.toLowerCase() === prop.name?.toLowerCase()
           );
+          const pName = String(prop.name || prop.propertyName || '').toLowerCase().trim();
+          const siteComp = liveComplianceList
+            ? liveComplianceList.filter(
+                (c: any) =>
+                  String(c.property || c.hotel || c.site || '').toLowerCase().trim() === pName ||
+                  c.hotelId === prop.id
+              )
+            : [];
+          const compOk = siteComp.filter(
+            (c: any) => c.status === 'compliant' || c.status === 'ok'
+          ).length;
+          const compOverdue = siteComp.filter(
+            (c: any) => c.status === 'overdue' || c.status === 'critical'
+          ).length;
+          const computedPct =
+            siteComp.length > 0
+              ? Math.round((compOk / siteComp.length) * 100)
+              : prop.compliance ?? match?.compliance ?? 85;
           return {
             ...match,
             ...prop,
-            risk: prop.risk || match?.risk || 'low',
-            compliance: prop.compliance ?? match?.compliance ?? 85,
-            openIssues: prop.openIssues ?? match?.openIssues ?? 0,
+            risk:
+              prop.risk ||
+              (siteComp.length > 0
+                ? computedPct < 50
+                  ? 'high'
+                  : computedPct < 80
+                    ? 'medium'
+                    : 'low'
+                : match?.risk || 'low'),
+            compliance: computedPct,
+            openIssues: prop.openIssues ?? (siteComp.length > 0 ? compOverdue : match?.openIssues ?? 0),
             status: prop.status || match?.status || 'operational',
             city: prop.city || match?.city || 'London',
             type: prop.type || match?.type || 'Hotel',
           };
         });
         setSites(merged);
-      }
-      if (
-        compRes.status === 'fulfilled' &&
-        compRes.value.success &&
-        compRes.value.data?.length > 0
-      ) {
-        setCompliance(compRes.value.data);
       }
       if (
         tasksRes.status === 'fulfilled' &&
@@ -151,7 +177,7 @@ export default function MultiSiteClient() {
               ];
               return {
                 label: kpi.label,
-                val: kpi.value || defaultVals[idx],
+                val: defaultVals[idx],
                 color: kpi.color || 'var(--info)',
                 sub: kpi.subtitle,
               };

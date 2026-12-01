@@ -174,24 +174,34 @@ export default function DashboardModulesSummary() {
   const totalMaint = accessibleMaintenance.length;
   const maintCompletion = totalMaint > 0 ? Math.round((completedMaint / totalMaint) * 100) : 100;
 
-  // Dynamic Compliance
-  const okCompliance = accessibleCompliance.filter(
+  // Dynamic Compliance (scoped to OpCo when viewing OpCo portal)
+  const scopedCompliance =
+    activePortal === 'opco'
+      ? accessibleCompliance.filter(
+          (c) => String(c.complianceType || c.section || c.portal || 'opco').toLowerCase() !== 'propco'
+        )
+      : accessibleCompliance;
+  const okCompliance = scopedCompliance.filter(
     (c) => c.status === 'ok' || c.status === 'compliant'
   ).length;
-  const criticalCompliance = accessibleCompliance.filter(
+  const criticalCompliance = scopedCompliance.filter(
     (c) => c.status === 'critical' || c.status === 'overdue' || c.riskRating === 'critical'
   ).length;
-  const warningCompliance = accessibleCompliance.filter(
+  const warningCompliance = scopedCompliance.filter(
     (c) => c.status === 'warning' || c.status === 'expiring-soon'
   ).length;
 
-  // Dynamic Insurance
-  const totalPolicies = accessibleInsurance.length;
-  const activeInsurance = accessibleInsurance.filter((i) => i.status === 'active').length;
-  const expiringInsurance = accessibleInsurance.filter(
+  // Dynamic Insurance (scoped to PropCo policies when viewing PropCo Overview)
+  const propcoInsurance = accessibleInsurance.filter(
+    (i) => String(i.portal || 'propco').toLowerCase() !== 'opco'
+  );
+  const scopedInsurance = activePortal === 'propco' ? propcoInsurance : accessibleInsurance;
+  const totalPolicies = scopedInsurance.length;
+  const activeInsurance = scopedInsurance.filter((i) => i.status === 'active').length;
+  const expiringInsurance = scopedInsurance.filter(
     (i) => i.status === 'expiring-soon' || i.status === 'expired'
   ).length;
-  const totalInsuranceCoverage = accessibleInsurance.reduce(
+  const totalInsuranceCoverage = scopedInsurance.reduce(
     (sum, p) => sum + (Number(p.coverageAmount ?? p.coverage) || 0),
     0
   );
@@ -356,7 +366,7 @@ export default function DashboardModulesSummary() {
       color: kpiMap.get('ov-kpi-1')?.color || '#60a5fa',
       bg: 'rgba(96,165,250,0.1)',
       stats: [
-        { label: 'Non-Fixed', value: kpiMap.get('ov-kpi-1')?.value || nonFixedAssets },
+        { label: 'Non-Fixed', value: nonFixedAssets },
         { label: 'Kitchen & FF&E', value: Math.round(nonFixedAssets * 0.6) },
         { label: 'IT & Audio', value: Math.round(nonFixedAssets * 0.4) },
       ],

@@ -893,12 +893,42 @@ const UTILITIES_EXPORT = [
 function MaintenanceReport() {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
+  const [liveMaint, setLiveMaint] = useState<any[]>(MAINTENANCE_RECORDS);
+
+  useEffect(() => {
+    const fetchLive = async () => {
+      try {
+        const res = await api.maintenance.getAll();
+        if (res.success && Array.isArray(res.data)) {
+          setLiveMaint(res.data);
+        }
+      } catch {}
+    };
+    fetchLive();
+    window.addEventListener('samko:data-changed', fetchLive);
+    return () => window.removeEventListener('samko:data-changed', fetchLive);
+  }, []);
+
   const accessibleMaint = useMemo(() => {
-    return MAINTENANCE_RECORDS.filter((m) => isPropertyAccessible(m.hotelName || m.hotelId));
-  }, [isPropertyAccessible]);
+    return liveMaint.filter((m) => isPropertyAccessible(m.hotelName || m.property || m.hotelId));
+  }, [liveMaint, isPropertyAccessible]);
   const accessibleMaintByHotel = useMemo(() => {
-    return MAINTENANCE_BY_HOTEL.filter((h) => isPropertyAccessible(h.fullName));
-  }, [isPropertyAccessible]);
+    const hotels = Array.from(
+      new Set(accessibleMaint.map((m) => m.hotelName || m.property || 'Portfolio'))
+    );
+    return hotels.map((h) => {
+      const items = accessibleMaint.filter((m) => (m.hotelName || m.property || 'Portfolio') === h);
+      return {
+        name: h.split(' ').slice(0, 2).join(' '),
+        fullName: h,
+        scheduled: items.filter((m) => m.status === 'scheduled').length,
+        dueToday: items.filter((m) => m.status === 'due-today').length,
+        overdue: items.filter((m) => m.status === 'overdue').length,
+        completed: items.filter((m) => m.status === 'completed').length,
+        total: items.length,
+      };
+    });
+  }, [accessibleMaint]);
   const accessibleStatusData = useMemo(
     () => [
       {
@@ -1215,6 +1245,7 @@ function MaintenanceReport() {
 const CHART_PALETTE = ['#e8c97a', '#60a5fa', '#3dd68c', '#f59e0b', '#a78bfa', '#f97316', '#f43f5e', '#2dd4bf'];
 
 interface LiveReportsData {
+  loaded?: boolean;
   insurance: any[];
   contracts: any[];
   compliance: any[];
@@ -1291,6 +1322,7 @@ function useLiveReportsData(): LiveReportsData {
   const searchParams = useSearchParams();
   const portalParam = (searchParams?.get('portal') || '').toLowerCase();
   const [data, setData] = useState<LiveReportsData>({
+    loaded: false,
     insurance: [],
     contracts: [],
     compliance: [],
@@ -1309,6 +1341,7 @@ function useLiveReportsData(): LiveReportsData {
       ]);
 
       setData({
+        loaded: true,
         insurance:
           insRes.status === 'fulfilled' && insRes.value.success && Array.isArray(insRes.value.data)
             ? insRes.value.data.filter((x) => matchesPortalFilter(x, portalParam)).map(normalizeLiveInsurancePolicy)
@@ -1354,9 +1387,9 @@ function InsuranceReport({ liveData }: { liveData: LiveReportsData }) {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
   const accessiblePolicies = useMemo(() => {
-    const src = liveData.insurance.length > 0 ? liveData.insurance : INSURANCE_POLICIES;
+    const src = liveData.loaded || liveData.insurance.length > 0 ? liveData.insurance : INSURANCE_POLICIES;
     return src.filter((p) => isPropertyAccessible(p.hotel));
-  }, [liveData.insurance, isPropertyAccessible]);
+  }, [liveData.loaded, liveData.insurance, isPropertyAccessible]);
 
   const accessibleInsuranceByHotel = useMemo(() => {
     const hotels = Array.from(new Set(accessiblePolicies.map((p) => p.hotel)));
@@ -1625,9 +1658,9 @@ function ContractReport({ liveData }: { liveData: LiveReportsData }) {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
   const accessibleContracts = useMemo(() => {
-    const src = liveData.contracts.length > 0 ? liveData.contracts : CONTRACT_DATA;
+    const src = liveData.loaded || liveData.contracts.length > 0 ? liveData.contracts : CONTRACT_DATA;
     return src.filter((c) => isPropertyAccessible(c.hotel));
-  }, [liveData.contracts, isPropertyAccessible]);
+  }, [liveData.loaded, liveData.contracts, isPropertyAccessible]);
 
   const accessibleContractsByHotel = useMemo(() => {
     const hotels = Array.from(new Set(accessibleContracts.map((c) => c.hotel)));
@@ -1885,9 +1918,9 @@ function ComplianceReport({ liveData }: { liveData: LiveReportsData }) {
   const { isPropertyAccessible } = useAuth();
   const [activeSection, setActiveSection] = useState<'overview' | 'charts' | 'export'>('overview');
   const accessibleCompliance = useMemo(() => {
-    const src = liveData.compliance.length > 0 ? liveData.compliance : COMPLIANCE_DATA;
+    const src = liveData.loaded || liveData.compliance.length > 0 ? liveData.compliance : COMPLIANCE_DATA;
     return src.filter((c) => isPropertyAccessible(c.hotel));
-  }, [liveData.compliance, isPropertyAccessible]);
+  }, [liveData.loaded, liveData.compliance, isPropertyAccessible]);
 
   const accessibleComplianceByHotel = useMemo(() => {
     const hotels = Array.from(new Set(accessibleCompliance.map((c) => c.hotel)));
@@ -2224,13 +2257,13 @@ function getReportDataset(
   const scopedAssets = ASSETS.filter((a) => check(a.hotelName || a.hotelId));
   const scopedHotels = HOTELS.filter((h) => check(h.name || h.id));
   const insuranceSource =
-    liveData && liveData.insurance.length > 0 ? liveData.insurance : INSURANCE_POLICIES;
+    liveData && (liveData.loaded || liveData.insurance.length > 0) ? liveData.insurance : INSURANCE_POLICIES;
   const contractsSource =
-    liveData && liveData.contracts.length > 0 ? liveData.contracts : CONTRACT_DATA;
+    liveData && (liveData.loaded || liveData.contracts.length > 0) ? liveData.contracts : CONTRACT_DATA;
   const complianceSource =
-    liveData && liveData.compliance.length > 0 ? liveData.compliance : COMPLIANCE_DATA;
+    liveData && (liveData.loaded || liveData.compliance.length > 0) ? liveData.compliance : COMPLIANCE_DATA;
   const utilitiesSource =
-    liveData && liveData.utilities.length > 0 ? liveData.utilities : UTILITIES_DATA;
+    liveData && (liveData.loaded || liveData.utilities.length > 0) ? liveData.utilities : UTILITIES_DATA;
 
   const scopedInsurance = insuranceSource.filter((p) => check(p.hotel));
   const scopedContracts = contractsSource.filter((c) => check(c.hotel));
@@ -3100,8 +3133,8 @@ function UtilitiesReport({ liveData }: { liveData: LiveReportsData }) {
   const [filterStatus, setFilterStatus] = useState<string>('all');
 
   const utilitySource = useMemo(
-    () => (liveData.utilities.length > 0 ? liveData.utilities : UTILITIES_DATA),
-    [liveData.utilities]
+    () => (liveData.loaded || liveData.utilities.length > 0 ? liveData.utilities : UTILITIES_DATA),
+    [liveData.loaded, liveData.utilities]
   );
 
   const accessibleUtilities = useMemo(() => {

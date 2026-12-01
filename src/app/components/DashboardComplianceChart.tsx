@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { COMPLIANCE_TREND } from '@/lib/mockData';
+import { api } from '@/lib/api';
 import { useDeepPageCms } from '@/lib/deepPageCms';
 import { useAuth } from '@/lib/authContext';
 
@@ -17,8 +18,24 @@ const ComplianceTrendChart = dynamic(() => import('./ComplianceTrendChart'), {
 });
 
 export default function DashboardComplianceChart() {
-  const { userAssignedProperties } = useAuth();
+  const { userAssignedProperties, isPropertyAccessible } = useAuth();
   const cms = useDeepPageCms('overview');
+  const [liveCompliance, setLiveCompliance] = useState<any[] | null>(null);
+
+  useEffect(() => {
+    const fetchLive = async () => {
+      try {
+        const res = await api.compliance.getAll();
+        if (res.success && Array.isArray(res.data)) {
+          setLiveCompliance(res.data);
+        }
+      } catch {}
+    };
+    fetchLive();
+    window.addEventListener('samko:data-changed', fetchLive);
+    return () => window.removeEventListener('samko:data-changed', fetchLive);
+  }, []);
+
   const isRestricted = !userAssignedProperties.includes('all') && userAssignedProperties.length > 0;
   const title =
     cms.sections?.complianceChart?.title ||
@@ -27,7 +44,7 @@ export default function DashboardComplianceChart() {
       : 'Group Compliance Score – 12 Week Trend');
   const defaultSub = isRestricted
     ? `Average compliance % across ${userAssignedProperties.length === 1 ? userAssignedProperties[0] : `${userAssignedProperties.length} assigned properties`}`
-    : 'Average compliance % across all 5 properties — declining trend requires attention';
+    : 'Average compliance % across all UK properties';
   const subtitle = cms.sections?.complianceChart?.subtitle
     ? cms.sections.complianceChart.subtitle.replace(
         /across all 5 properties/gi,
@@ -37,7 +54,7 @@ export default function DashboardComplianceChart() {
       )
     : defaultSub;
 
-  const chartData =
+  const baseChartData =
     cms.chartData && cms.chartData.length > 0
       ? cms.chartData.map((pt) => ({
           week: pt.week,
@@ -46,6 +63,24 @@ export default function DashboardComplianceChart() {
           warnings: 0,
         }))
       : COMPLIANCE_TREND;
+
+  const chartData = React.useMemo(() => {
+    if (!liveCompliance || liveCompliance.length === 0) return baseChartData;
+    const scoped = liveCompliance.filter((c) =>
+      isPropertyAccessible(c.site || c.hotel || c.property)
+    );
+    if (scoped.length === 0) return baseChartData;
+    const ok = scoped.filter((c) => c.status === 'ok' || c.status === 'compliant').length;
+    const crit = scoped.filter(
+      (c) => c.status === 'critical' || c.status === 'overdue' || c.riskRating === 'critical'
+    ).length;
+    const warn = scoped.filter((c) => c.status === 'warning' || c.status === 'expiring-soon').length;
+    const score = Math.round((ok / scoped.length) * 100);
+    return [
+      ...baseChartData.slice(0, -1),
+      { week: 'Live', score, critical: crit, warnings: warn },
+    ];
+  }, [baseChartData, liveCompliance, isPropertyAccessible]);
 
   return (
     <div className="samko-card mb-5" style={{ padding: '18px 20px' }}>

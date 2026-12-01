@@ -219,11 +219,19 @@ export default function DashboardKPIGrid() {
     .filter((c) => c.status === 'active')
     .reduce((sum, c) => sum + (Number(c.contractValue ?? c.value) || 0), 0);
   const annualContractValDisplay =
-    totalContractVal > 0 ? `£${(totalContractVal / 1000).toFixed(0)}k` : '£0';
+    totalContractVal >= 1000000
+      ? `£${(totalContractVal / 1000000).toFixed(1)}M`
+      : totalContractVal > 0
+        ? `£${(totalContractVal / 1000).toFixed(0)}k`
+        : '£0';
 
-  // Insurance real data
-  const insuranceCount = accessibleInsurance.length;
-  const totalInsuranceCoverage = accessibleInsurance.reduce(
+  // Insurance real data (PropCo portal card uses PropCo policies when in PropCo view)
+  const propcoInsuranceList = accessibleInsurance.filter(
+    (i) => String(i.portal || 'propco').toLowerCase() !== 'opco'
+  );
+  const scopedInsurance = activePortal === 'propco' ? propcoInsuranceList : accessibleInsurance;
+  const insuranceCount = scopedInsurance.length;
+  const totalInsuranceCoverage = scopedInsurance.reduce(
     (sum, p) => sum + (Number(p.coverageAmount ?? p.coverage) || 0),
     0
   );
@@ -233,19 +241,25 @@ export default function DashboardKPIGrid() {
       : `£${(totalInsuranceCoverage / 1000).toFixed(0)}k`;
 
   // Compliance
-  const criticalCompliance = accessibleCompliance.filter(
+  const scopedCompliance =
+    activePortal === 'opco'
+      ? accessibleCompliance.filter(
+          (c) => String(c.complianceType || c.section || c.portal || 'opco').toLowerCase() !== 'propco'
+        )
+      : accessibleCompliance;
+  const criticalCompliance = scopedCompliance.filter(
     (c) => c.status === 'critical' || c.status === 'overdue' || c.riskRating === 'critical'
   ).length;
-  const warningCompliance = accessibleCompliance.filter(
+  const warningCompliance = scopedCompliance.filter(
     (c) => c.status === 'warning' || c.status === 'expiring-soon'
   ).length;
-  const compliantCount = accessibleCompliance.filter(
+  const compliantCount = scopedCompliance.filter(
     (c) => c.status === 'ok' || c.status === 'compliant'
   ).length;
   const avgComplianceScore =
-    accessibleCompliance.length > 0
-      ? Math.round((compliantCount / accessibleCompliance.length) * 100)
-      : 83;
+    scopedCompliance.length > 0
+      ? Math.round((compliantCount / scopedCompliance.length) * 100)
+      : 0;
 
   // Tasks & Live Dynamic Alerts (Scoped to Accessible Properties)
   const openTasks = accessibleTasks.filter(
@@ -463,11 +477,7 @@ export default function DashboardKPIGrid() {
       return {
         ...card,
         label: cmsKpi.label || card.label,
-        value: isRestricted
-          ? card.value
-          : cmsKpi.value !== undefined && cmsKpi.value !== ''
-            ? cmsKpi.value
-            : card.value,
+        value: card.value,
         sub: isRestricted ? card.sub : cmsKpi.subtitle || card.sub,
         customColor: cmsKpi.color,
       };
